@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --import tsx test-scenari.ts && node --import tsx test-pdf.ts",
+    "test": "node --import tsx test-scenari.ts && node --import tsx test-pdf.ts && npm run test:backend",
+    "test:backend": "node --import tsx test-backend.ts",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -47,6 +48,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^0.562.0",
     "next-themes": "^0.4.6",
+    "pg": "8.23.1",
     "react": "^19.2.0",
     "react-day-picker": "^9.13.0",
     "react-dom": "^19.2.0",
@@ -60,8 +62,10 @@
     "zod": "^4.3.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@eslint/js": "^9.39.1",
     "@types/node": "^24.10.1",
+    "@types/pg": "8.23.1",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",

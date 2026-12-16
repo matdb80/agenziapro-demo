@@ -22,5 +22,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "server/**/*.ts", "test-backend.ts"]
+  "include": ["vite.config.ts", "server/**/*.ts", "test-backend.ts", "test-auth.ts"]
 }

@@ -1,4 +1,27 @@
-# Backend fase A — non pubblicato
+# Backend collaudo — fase B
+
+La RC1 resta indipendente. La build con `VITE_NEON_AUTH_URL` abilita la
+schermata collegata al backend, senza CRUD, e senza i dati locali della demo.
+`NEON_AUTH_BASE_URL` è l'URL gestito server, `DATABASE_URL` è la connessione
+pooled del login ristretto (TLS verify-full). Mai utilizzare il proprietario
+nel servizio Render. Build: `npm ci --include=dev && npm run build`;
+avvio: `npm start`; health: `/health`.
+
+Applicare in ordine 001 e 002 (con 002 l'identità opaca della fase A non è più
+attiva sul database). Il backend verifica firma EdDSA, issuer, audience,
+scadenza e subject del JWT Neon, poi imposta issuer/subject all'interno di
+una transazione READ ONLY. Anche con login Neon valido, un'identità non
+associata esplicitamente in `agenzia.utenti` non riceve alcun dato.
+Per il collaudo si usa `db/seed-collaudo.sql` solo sul progetto dedicato.
+Il provisioning richiede subject del provider e associazione a un'agenzia;
+non si ricavano ruoli dall'indirizzo e-mail né da attributi inviati dal browser.
+Con la verifica JWT offline, la revoca del token presso il provider può
+richiedere fino a 15 minuti; la revoca utente o mandante nel DB è immediata.
+
+`npm run test:auth` verifica i JWT firmati e le autorizzazioni della fase B.
+Il test della fase A sotto è conservato come regressione per lo schema 001.
+
+## Riferimento storico fase A
 
 Prima API in sola lettura, con autorizzazione lato PostgreSQL per agenzia e
 mandante. Non è integrata nella RC1. Nessuna credenziale demo viene riutilizzata.

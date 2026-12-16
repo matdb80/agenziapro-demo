@@ -9,6 +9,7 @@ export interface ScopedQuery {
 }
 
 export type WithSession = <T>(hash: string, fn: (db: ScopedQuery) => Promise<T>) => Promise<T>
+export type WithIdentity<C> = <T>(identity: C, fn: (db: ScopedQuery) => Promise<T>) => Promise<T>
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const token = /^Bearer ([0-9a-f]{64})$/
@@ -20,22 +21,30 @@ export const hashToken = (value: string) => createHash('sha256').update(value).d
 
 // Primo slice backend: solo interrogazioni. Nessuna emissione sessioni,
 // invio ordini, registrazione pubblica o scrittura commerciale.
-export function createApi(withSession: WithSession) {
+export function createApi(withSession: WithSession): (request: Request) => Promise<Response>
+export function createApi<C>(withSession: WithIdentity<C>, authenticate: (header: string) => Promise<C | null>): (request: Request) => Promise<Response>
+export function createApi<C>(withSession: WithIdentity<C> | WithSession, authenticate?: (header: string) => Promise<C | null>) {
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
-    const aree = ['/api/me', '/api/ordini', '/api/fatture']
+    const aree = ['/api/me', '/api/mandanti', '/api/ordini', '/api/fatture']
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
     if (!aree.includes(url.pathname) && !righe) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET') return json({ error: 'Metodo non consentito' }, 405)
-    const match = token.exec(request.headers.get('authorization') ?? '')
-    if (!match) return json({ error: 'Accesso richiesto' }, 401)
     try {
-      return await withSession(hashToken(match[1]), async db => {
+      const header = request.headers.get('authorization') ?? ''
+      const match = token.exec(header)
+      const identity = authenticate ? await authenticate(header) : match ? hashToken(match[1]) : null
+      if (!identity) return json({ error: 'Accesso richiesto' }, 401)
+      return await (withSession as WithIdentity<C | string>)(identity, async db => {
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
         const user = identity.rows[0]
         if (!user) return json({ error: 'Sessione non valida' }, 401)
         if (url.pathname === '/api/me') return json(user)
+        if (url.pathname === '/api/mandanti') {
+          const result = await db.query('SELECT * FROM agenzia.mandanti_correnti() ORDER BY nome,id')
+          return json({ dati: result.rows })
+        }
         if (righe) {
           if (!uuid.test(righe[1])) return json({ error: 'Identificativo non valido' }, 400)
           const order = await db.query('SELECT id FROM agenzia.ordini WHERE id=$1', [righe[1]])

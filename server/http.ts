@@ -26,7 +26,7 @@ const server = createServer(async (req,res) => {
         for await(const chunk of req){
           const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
           size+=buf.length
-          if(size>(url.pathname==='/api/email'&&method==='POST'&&req.headers.authorization?14100000:24000)){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
+          if(size>(['/api/email','/api/repository'].includes(url.pathname)&&method==='POST'&&req.headers.authorization?14100000:24000)){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
           chunks.push(buf)
         }
         body=Buffer.concat(chunks).toString('utf8')

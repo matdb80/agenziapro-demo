@@ -1,3 +1,7 @@
+import {useUscita} from './lib/uscita'
+import Repository,{Mandanti} from './Repository'
+import {archivia,daArchiviare,controlla,read,size,type Ditta,type Scelta} from './lib/documenti'
+import {FolderOpen} from 'lucide-react'
 import {cercaClienti} from './lib/ricerca'
 import type { Contatto } from './lib/anagrafiche'
 import {useEffect,useRef,useState} from 'react'
@@ -8,15 +12,6 @@ type Item={id:string;cliente_nome:string;istante:string;operatore:string;mittent
 type Page={dati:Item[];altre:boolean;modalita:'simulata'|'reale';mittente:string}
 const statusText:Record<string,string>={simulata:'Simulata · nessuna email spedita',accettata:'Accettata dal servizio di posta',errore:'Rifiutata dal servizio',incerto:'Esito incerto · verificare prima di ripetere',in_corso:'In attesa di esito'}
 const err=(e:unknown)=>e instanceof Error?e.message:'Operazione non riuscita'
-const size=(n:number)=>Math.ceil(n/1024).toLocaleString('it-IT')+' KB'
-function read(f:File):Promise<{filename:string;content:string}>{
- return new Promise((resolve,reject)=>{
-  const reader=new FileReader()
-  reader.onload=()=>resolve({filename:f.name,content:String(reader.result).split(',')[1]})
-  reader.onerror=()=>reject(Error('Impossibile leggere '+f.name))
-  reader.readAsDataURL(f)
- })
-}
 export function Registro({mandante,request,cliente}:{cliente?:string}&Base){
  const [page,show]=useState<Page>(),[error,fail]=useState(''),[offset,move]=useState(0),[tick,refresh]=useState(0)
  useEffect(()=>{
@@ -45,13 +40,38 @@ function destinatario(id:string,name:string,c:Rubrica):Recipient{
  const principale=c.email?[{nome:'Principale',email:c.email}]:[]
  return {id,name,email:c.email,contatti:[...principale,...c.email_referenti]}
 }
-export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra}:Base&{extra?:React.ReactNode;ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
+export type BozzaMail={people:Recipient[];subject:string;body:string;files:File[]}
+type ArchivioMail={ditte:Ditta[];archivioBozze:Map<string,BozzaMail>}
+export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,ditte=[],archivioBozze}:Base&Partial<ArchivioMail>&{extra?:React.ReactNode;ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
  const ref=useRef<HTMLInputElement>(null),running=useRef(false),key=useRef(crypto.randomUUID())
- const [people,set]=useState<Recipient[]>([]),[config,configure]=useState<Page>(),[files,attach]=useState<File[]>([])
+ const draft=archivioBozze?.get(mandante)
+ const [repo,openRepo]=useState(false),[choices,decide]=useState<Scelta[]>([]),[retry,retrySave]=useState(false)
+ const [info,notify]=useState(draft?'Bozza ripresa dalla sessione corrente.':'')
+ const [people,set]=useState<Recipient[]>(draft?.people??[]),[config,configure]=useState<Page>(),[files,attach]=useState<File[]>(draft?.files??[])
  const [error,fail]=useState(''),[results,report]=useState<string[]>([]),[busy,wait]=useState(false),[review,preview]=useState(false),[done,finish]=useState(false)
- const [subject,title]=useState(ordine?'Conferma ordine B-'+ordine.numero+' · '+nome:'Documentazione commerciale · '+nome)
- const [body,write]=useState('Buongiorno,\n\nin allegato '+(ordine?'la conferma del vostro ordine B-'+ordine.numero+' (rev. '+ordine.revisione+').':'la nostra documentazione commerciale.')+'\n\nCordiali saluti')
- const [changed,dirty]=useState(false)
+ const [subject,title]=useState(draft?.subject??(ordine?'Conferma ordine B-'+ordine.numero+' · '+nome:'Documentazione commerciale · '+nome))
+ const [body,write]=useState(draft?.body??'Buongiorno,\n\nin allegato '+(ordine?'la conferma del vostro ordine B-'+ordine.numero+' (rev. '+ordine.revisione+').':'la nostra documentazione commerciale.')+'\n\nCordiali saluti')
+ const [changed,dirty]=useState(!!draft)
+ useUscita(!ordine&&changed&&!done&&archivioBozze?{nome:'Documentazione promozionale/commerciale',occupato:busy,
+  nota:'La bozza e gli allegati restano disponibili per questa mandante finché non aggiorni o chiudi la pagina. Nessuna email sarà inviata.',
+  salva:esci=>{archivioBozze.set(mandante,{people,files,subject,body});esci()},scarta:()=>{archivioBozze.delete(mandante)}}:null)
+ useEffect(()=>{
+  if(!changed||done||ordine)return
+  const stop=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''}
+  window.addEventListener('beforeunload',stop);return()=>window.removeEventListener('beforeunload',stop)
+ },[changed,done,ordine])
+ function addFile(file:File){
+  const next=[...files,file];controlla(next)
+  if(files.some(f=>file.name===f.name&&f.size===file.size&&f.lastModified===file.lastModified))throw Error('File già allegato.')
+  dirty(true);attach(next);fail('')
+ }
+ const complete=choices.every(c=>c.mandanti===null||!!c.mandanti?.length)
+ function select(file:File,mandanti:string[]|null){decide(list=>list.map(x=>x.file===file?{file,mandanti}:x))}
+ async function registra(){
+  if(!choices.some(s=>s.mandanti?.length))return
+  try{notify(await archivia(choices,request,mandante));retrySave(false)}
+  catch(e){notify('Repository non aggiornato: '+err(e));retrySave(true)}
+ }
  const path='/api/email?mandante='+mandante
  useEffect(()=>{
   let live=true
@@ -69,17 +89,21 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra}:
   }catch(e){fail(err(e))}finally{wait(false)}
  }
  const isReal=config?.modalita==='reale'
- function check(){
+ async function check(){
+  if(busy||running.current)return
   fail('')
   if(!config||!people.length||people.some(p=>!/^\S+@[^\s@]+\.[^\s@]+$/.test(p.email.trim()))||!subject.trim()||!body.trim()){fail('Seleziona il cliente e completa indirizzo, oggetto e testo.');return}
   if(new Set(people.map(p=>p.email.trim().toLowerCase())).size!==people.length){fail('Indirizzo ripetuto: verifica i destinatari.');return}
-  if(!ordine&&(!files.length||files.length>8||files.some(f=>!f.size||!/[.](pdf|xls|xlsx)$/i.test(f.name))||files.reduce((t,f)=>t+f.size,0)>10485760)){fail('Seleziona da 1 a 8 file PDF o Excel, fino a 10 MB in totale.');return}
-  preview(true)
+  wait(true);running.current=true;notify('')
+  try{
+   decide(ordine?[]:await daArchiviare(files,request,mandante));preview(true)
+  }catch(e){fail(err(e))}finally{wait(false);running.current=false}
  }
  async function send(){
-  if(!config||!review||running.current||done)return
+  if(!config||!review||running.current||done||!complete)return
   running.current=true;wait(true);fail('')
   try{
+   let success=false
    const allegati=await Promise.all(files.map(read))
    for(const [i,p] of people.entries()){
     try{
@@ -87,18 +111,22 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra}:
       id:i===0?key.current:crypto.randomUUID(),cliente:p.id,destinatario:p.email.trim(),oggetto:subject,testo:body,
       ordine:ordine?{id:ordine.id,revisione:ordine.revisione}:null,allegati,modalita:config.modalita,confermato:true
      })})
+     if(r.stato==='simulata'||r.stato==='accettata')success=true
      report(prev=>[...prev,p.name+' · '+statusText[r.stato]])
      if(r.stato==='incerto'){fail('Operazione interrotta. Verifica il registro prima di riprovare.');break}
     }catch(e){fail(p.name+': '+err(e)+' Operazione interrotta. Verifica il registro prima di riprovare.');if(!i&&e instanceof Error&&e.message.startsWith('Allega PDF')){preview(false);return}break}
    }
-   finish(true);dirty(false);onDone?.()
+   if(success)await registra()
+   archivioBozze?.delete(mandante);finish(true);dirty(false);onDone?.()
   }catch(e){fail(err(e));preview(false)}finally{wait(false);running.current=false}
  }
- const actions=<div className="ap-actions">{ordine&&<button type="button" className="ap-secondary" onClick={async()=>{const {pdfBozza}=await import('./lib/pdf-bozza');pdfBozza(ordine,nome,true).save('Conferma-B-'+ordine.numero+'-rev-'+ordine.revisione+'.pdf')}}>Anteprima allegato PDF · B-{ordine.numero} rev. {ordine.revisione}</button>}{!done&&<div className="ap-actions">{review?<><button type="button" className="ap-secondary" disabled={busy} onClick={()=>preview(false)}>Modifica</button>
- <button type="button" className="ap-primary" disabled={busy} onClick={()=>void send()}>{busy?'Operazione in corso…':(isReal?'Conferma invio':'Conferma simulazione')+' · '+people.length+' email'}</button></>:<button type="button" className="ap-primary" disabled={busy||!config} onClick={check}>Controlla prima dell’invio</button>}</div>}{extra}</div>
+ const repoButton=!ordine&&!review&&!done&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>openRepo(true)}><FolderOpen size={16}/> Repository documenti</button>
+ const actions=<div className="ap-actions">{repoButton}{ordine&&<button type="button" className="ap-secondary" onClick={async()=>{const {pdfBozza}=await import('./lib/pdf-bozza');pdfBozza(ordine,nome,true).save('Conferma-B-'+ordine.numero+'-rev-'+ordine.revisione+'.pdf')}}>Anteprima allegato PDF · B-{ordine.numero} rev. {ordine.revisione}</button>}{!done&&<div className="ap-actions">{review?<><button type="button" className="ap-secondary" disabled={busy} onClick={()=>preview(false)}>Modifica</button>
+ <button type="button" className="ap-primary" disabled={busy||!complete} onClick={()=>void send()}>{busy?'Operazione in corso…':(isReal?'Conferma invio':'Conferma simulazione')+' · '+people.length+' email'}</button></>:<button type="button" className="ap-primary" disabled={busy||!config} onClick={check}>Controlla prima dell’invio</button>}</div>}{extra}</div>
  return <div className="space-y-3">
  <p className={isReal?'ap-warning':'ap-muted'}>{config?isReal?'Invio reale da '+config.mittente:'Simulazione · nessun messaggio uscirà dal collaudo.':'Verifica configurazione…'}</p>
  {actions}
+ {repo&&<Repository mandante={mandante} ditte={ditte} request={request} add={addFile} close={()=>openRepo(false)}/>}
  <fieldset disabled={busy||review||done} className="space-y-3" onChange={()=>dirty(true)}>
  {!ordine&&!review&&<OrderLookup inputRef={ref} label="Aggiungi cliente · invio individuale, fino a 20 clienti" placeholder="Codice o parte della ragione sociale" disabled={busy||people.length>=20} select={c=>void choose(c)} search={cercaClienti(request,mandante)}/>}
  {people.map(p=><div key={p.id} className="flex flex-wrap gap-2 items-end">
@@ -112,25 +140,41 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra}:
  {!ordine&&!review&&<button type="button" className="ap-secondary" onClick={()=>set(people.filter(x=>x.id!==p.id))}>Rimuovi</button>}</div>)}
  <label className="ap-label">Oggetto<input value={subject} maxLength={200} onChange={e=>title(e.target.value)}/></label>
  <label className="ap-label">Messaggio<textarea value={body} rows={6} maxLength={12000} onChange={e=>write(e.target.value)}/></label>
- {!ordine&&!review&&<label className="ap-label">Allega da disco · PDF, XLS, XLSX · 8 file / 10 MB totali<input type="file" accept=".pdf,.xlsx,.xls" multiple onChange={e=>{attach([...files,...Array.from(e.target.files??[])]);e.target.value=''}}/></label>}
- {files.map((f,i)=><div key={i} className="ap-actions"><span>{f.name} · {size(f.size)}</span>{!review&&<button type="button" className="ap-secondary" onClick={()=>attach(files.filter((_,k)=>k!==i))}>Rimuovi</button>}</div>)}
+ {!ordine&&!review&&<label className="ap-label">Allega da disco · PDF, XLS, XLSX · 8 file / 10 MB totali<input type="file" accept=".pdf,.xlsx,.xls" multiple onChange={e=>{const next=[...files,...Array.from(e.target.files??[])];try{controlla(next);attach(next);fail('')}catch(ex){fail(err(ex))}e.target.value=''}}/></label>}
+ {files.map((f,i)=><div key={i} className="ap-actions"><span>{f.name} · {size(f.size)}</span>{!review&&<button type="button" className="ap-secondary" onClick={()=>{attach(files.filter((_,k)=>k!==i));dirty(true);fail('')}}>Rimuovi</button>}</div>)}
  </fieldset>
- 
+ {review&&!done&&choices.map(({file,mandanti},i)=><fieldset key={i} disabled={busy} className="ap-consent space-y-3">
+   <strong>{file.name}</strong>
+   <p>Vuoi che questo file sia caricato nel repository interno per futuri invii?</p>
+   <div className="ap-actions">
+    <button type="button" className="ap-folder" aria-pressed={Array.isArray(mandanti)} onClick={()=>select(file,mandanti??[])}>Sì</button>
+    <button type="button" className="ap-folder" aria-pressed={mandanti===null} onClick={()=>select(file,null)}>No</button>
+   </div>
+   {mandanti&&<Mandanti ditte={ditte} value={mandanti} change={list=>select(file,list)}/>}
+   {mandanti&&!mandanti.length&&<p className="ap-warning">Seleziona almeno una mandante.</p>}
+ </fieldset>)}
+ {review&&!done&&files.length>choices.length&&<p className="ap-muted">Gli allegati già presenti nel repository non verranno duplicati.</p>}
+ {review&&!done&&!isReal&&choices.some(c=>c.mandanti?.length)&&<p className="ap-warning">La simulazione salverà davvero i documenti scelti nel repository di collaudo.</p>}
+ {info&&<p role="status">{info}</p>}
+ {retry&&<button className="ap-secondary" disabled={busy} onClick={async()=>{wait(true);try{await registra()}finally{wait(false)}}}>Riprova solo archiviazione</button>}
  {error&&<p role="alert" className="ap-error">{error}</p>}
  <div role="status">{results.map((r,i)=><p key={i}>{r}</p>)}</div>
  {actions}
  </div>
 }
 
-export default function Email({mandante,request,nome,scrivi,bloccaNavigazione}:Base&{nome:string;scrivi:boolean;bloccaNavigazione:(v:boolean)=>void}){
+export default function Email({mandante,request,nome,scrivi,bloccaNavigazione,ditte,archivioBozze}:Base&ArchivioMail&{nome:string;scrivi:boolean;bloccaNavigazione:(v:boolean)=>void}){
+ const [repo,openRepo]=useState(false)
  const [tick,refresh]=useState(0),[key,reset]=useState(0),[lock,hold]=useState(false),[busy,wait]=useState(false)
  useEffect(()=>{bloccaNavigazione(lock);return()=>bloccaNavigazione(false)},[lock,bloccaNavigazione])
  return <section className="space-y-4">
  <div className="ap-page-heading"><div><h1>Documentazione promozionale/commerciale</h1><p>{nome} · Brochure, listini e cataloghi</p></div></div>
  {scrivi&&<div className="ap-panel ap-work">
- <Compose key={key} request={request} mandante={mandante} nome={nome} lock={hold} onBusy={wait} extra={<button disabled={busy} className="ap-secondary justify-self-start" onClick={()=>{if(!lock||window.confirm('Scartare il messaggio non salvato?'))reset(key+1)}}>{lock?'Annulla':'Nuova email'}</button>} onDone={()=>refresh(tick+1)}/>
+ <Compose ditte={ditte} archivioBozze={archivioBozze} key={key} request={request} mandante={mandante} nome={nome} lock={hold} onBusy={wait} extra={<button disabled={busy} className="ap-secondary justify-self-start" onClick={()=>{if(!lock||window.confirm('Scartare il messaggio non salvato?')){archivioBozze.delete(mandante);reset(key+1)}}}>{lock?'Annulla':'Nuova email'}</button>} onDone={()=>refresh(tick+1)}/>
  
  </div>}
+ {!scrivi&&<button type="button" className="ap-secondary" onClick={()=>openRepo(true)}>Repository documenti</button>}
+ {repo&&<Repository mandante={mandante} ditte={ditte} request={request} close={()=>openRepo(false)}/>}
  <div className="ap-panel ap-work"><Registro key={tick} mandante={mandante} request={request}/></div>
  </section>
 }

@@ -1,0 +1,96 @@
+import OrderEntry,{type Origine} from './OrderEntry'
+import {nuovaBozza,schemaBozza,type BozzaSalvata} from './lib/bozze'
+import {Fragment,useEffect,useRef,useState} from 'react'
+import {ChevronDown,ChevronUp,Search} from 'lucide-react'
+import {dateIt,money} from './lib/order-entry'
+type Doc={cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
+type Riga={articolo_id:string;id:string;codice_snapshot:string;descrizione_snapshot:string;quantita:string;um:string;importo:string;netto_unitario:string}
+type Props={bloccaNavigazione:(locked:boolean)=>void;mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;bozze:boolean;sconto_manuale:boolean;clienti:boolean;articoli:boolean};request:<T>(path:string,init?:RequestInit)=>Promise<T>}
+const errore=(e:unknown)=>e instanceof Error?e.message:'Consultazione non disponibile'
+function Righe({id,numero,request}:{id:string;numero:string;request:Props['request']}){
+ const [rows,set]=useState<Riga[]>(),[error,fail]=useState('')
+ useEffect(()=>{
+  let live=true
+  void request<{dati:Riga[]}>('/api/ordini/'+id+'/righe').then(r=>{if(live)set(r.dati)}).catch(e=>{if(live)fail(errore(e))})
+  return()=>{live=false}
+ },[id,request])
+ return <tr className="ap-inline" id={'righe-'+id}><td colSpan={6}>
+  <strong>Righe ordine {numero}</strong>
+  {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:
+  <table className="ap-table" aria-label={'Righe ordine '+numero}><thead><tr>{['Codice','Descrizione','Quantità','Netto unitario','Importo'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+  <tbody>{rows.map(r=><tr key={r.id}><td><b>{r.codice_snapshot}</b></td><td>{r.descrizione_snapshot}</td>
+   <td>{Number(r.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {r.um}</td>
+   <td className="ap-num">{money(r.netto_unitario,3)}</td><td className="ap-num">{money(r.importo)}</td></tr>)}</tbody></table>}
+ </td></tr>
+}
+export default function Archivio({mandante,request,bloccaNavigazione}:Props){
+ const [edit,start]=useState<Origine>(),[loading,wait]=useState(false),[warning,warn]=useState('')
+ const lock=useRef(false),last=useRef<HTMLButtonElement|null>(null)
+ const allowed=mandante.bozze&&mandante.clienti&&mandante.articoli
+ async function modifica(o:Doc){
+  if(lock.current)return
+  if(!allowed){open(o.id);warn('Sola consultazione. Modifica non abilitata per questa ditta.');return}
+  lock.current=true;wait(true);warn('');bloccaNavigazione(true)
+  try{
+   if(o.bozza_numero){
+    const snapshot=await request<BozzaSalvata>('/api/bozze/'+o.id+'?mandante='+mandante.id)
+    const {dati,calcolo}=snapshot
+    start({...o,dati,snapshot,client:{id:dati.cliente_id,code:calcolo.cliente.codice,name:calcolo.cliente.nome},
+     names:Object.fromEntries(calcolo.righe.map(a=>[a.articolo_id,{id:a.articolo_id,code:a.codice,name:a.descrizione}]))})
+   }else{
+    const {dati:rows}=await request<{dati:Riga[]}>('/api/ordini/'+o.id+'/righe')
+    const result=schemaBozza.safeParse({...nuovaBozza(),cliente_id:o.cliente_mandante_id,data_ordine:o.data_ordine,riferimento:'Ordine '+o.numero,
+     righe:rows.map(r=>({articolo_id:r.articolo_id,quantita:String(Number(r.quantita)),sconto_manuale:null}))})
+    if(!result.success||o.valuta!=='EUR'||!o.ragione_sociale)throw Error('Ordine '+o.numero+' in sola lettura: verifica collegamenti di cliente e articoli, valuta, data e quantità delle righe.')
+    start({...o,dati:result.data,client:{id:o.cliente_mandante_id,code:o.codice_cliente,name:o.ragione_sociale},
+     names:Object.fromEntries(rows.map(r=>[r.articolo_id,{id:r.articolo_id,code:r.codice_snapshot,name:r.descrizione_snapshot}]))})
+   }
+   window.scrollTo(0,0)
+  }catch(e){warn(errore(e));open(o.id);bloccaNavigazione(false)}finally{wait(false);lock.current=false}
+ }
+ const [kind,pick]=useState(mandante.ordini?'ordini':'fatture'),[term,type]=useState(''),[offset,move]=useState(0)
+ const [page,show]=useState<{dati:Doc[];altre:boolean}>(),[selected,open]=useState(''),[error,fail]=useState(''),[tick,refresh]=useState(0)
+ const input=useRef<HTMLInputElement>(null)
+ const orders=kind==='ordini'
+ const path='/api/'+kind+'?'+new URLSearchParams({mandante:mandante.id,offset:String(offset),q:term.trim()})
+ useEffect(()=>{
+  let live=true
+  const timer=window.setTimeout(()=>{void request<{dati:Doc[];altre:boolean}>(path).then(r=>{if(live)show(r)}).catch(e=>{if(live)fail(errore(e))})},200)
+  return()=>{live=false;window.clearTimeout(timer)}
+ },[path,request,tick])
+ if(edit)return <OrderEntry origine={edit} torna={()=>{start(undefined);refresh(n=>n+1);requestAnimationFrame(()=>last.current?.focus())}}
+   mandante={mandante.id} nomeMandante={mandante.nome} scrivi={mandante.bozze} manuale={mandante.sconto_manuale} request={request} bloccaNavigazione={bloccaNavigazione}/>
+ function reset(next=0){warn('');move(next);open('');show(undefined);fail('');refresh(n=>n+1)}
+ const pager=page&&<div className="ap-panel-head"><span className="ap-muted" role="status">{page.dati.length?'Documenti '+(offset+1)+'–'+(offset+page.dati.length):'Nessun documento trovato.'}</span>
+ <div className="ap-actions"><button className="ap-secondary" disabled={!offset} onClick={()=>reset(offset-50)}>Precedente</button>
+ <button className="ap-secondary" disabled={!page.altre} onClick={()=>reset(offset+50)}>Successiva</button></div></div>
+ return <><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Documenti</div><h1>Ordini e fatture</h1></div></div>
+ <fieldset disabled={loading} className="ap-panel ap-archive min-w-0">
+ <form className="ap-panel-head ap-archive-search" onSubmit={e=>{e.preventDefault();reset()}}>
+ <label className="ap-label">Archivio<select value={kind} onChange={e=>{pick(e.target.value);reset()}}>
+ <option value="ordini" disabled={!mandante.ordini}>Ordini</option><option value="fatture" disabled={!mandante.fatture}>Fatture</option></select></label>
+ <label className="ap-label">Cerca in {kind} · F2<input ref={input} data-f2="focus" type="search" maxLength={100} value={term} onChange={e=>{type(e.target.value);reset()}}
+ placeholder={orders?'Cliente, codice articolo o numero ordine':'Cliente, n. fattura, ordine o articolo collegato'}/></label>
+ <button className="ap-primary"><Search size={16}/> Cerca</button>
+ <button type="button" className="ap-secondary" onClick={()=>{type('');reset();input.current?.focus()}}>Azzera</button>
+ </form>
+ {orders&&<p className="ap-muted px-4">{allowed?'Clic sulla riga per modificare l’ordine. “Righe” mostra il dettaglio originale.':'Clic sulla riga per consultare i dettagli.'}</p>}
+ {loading&&<p role="status" className="px-4">Apertura ordine…</p>}
+ {warning&&<p role="alert" className="ap-warning">{warning}</p>}
+ {!orders&&<p className="ap-muted px-4">La ricerca per articolo e numero ordine vale per le fatture con ordini collegati e consultabili.</p>}
+ {error?<div className="ap-error" role="alert">{error}</div>:!page?<p className="ap-empty" role="status">Ricerca in corso…</p>:<>
+ {pager}
+ {!!page.dati.length&&<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Numero','Cliente','Data',orders?'Stato':'Natura','Imponibile',''].map(c=><th key={c}>{c}</th>)}</tr></thead>
+ <tbody>{page.dati.map(r=><Fragment key={r.id}>
+ <tr className={(orders?'ap-click ':'')+(selected===r.id?'ap-open-row':'')} onClick={orders?e=>{last.current=e.currentTarget.querySelector('button');void modifica(r)}:undefined}>
+ <td>{orders?<button type="button" className="ap-text-btn" aria-label={(allowed?'Modifica ordine ':'Apri ordine ')+r.numero}>{r.numero}</button>:<strong>{r.numero}</strong>}
+ {r.bozza_numero&&<span className="ap-tag block">Bozza B-{r.bozza_numero} · rev. {r.bozza_rev}</span>}</td><td>{r.ragione_sociale??'—'}</td>
+ <td>{dateIt(r.data_ordine??r.data_documento??'')}</td><td><span className="ap-tag">{(r.stato??r.natura??'').replaceAll('_',' ')}</span></td>
+ <td className="ap-num">{Number(r.imponibile).toLocaleString('it-IT',{minimumFractionDigits:2})} {r.valuta}</td>
+ <td>{orders&&<button aria-expanded={selected===r.id} aria-controls={selected===r.id?'righe-'+r.id:undefined} onClick={e=>{e.stopPropagation();open(selected===r.id?'':r.id)}} className="ap-secondary">
+ {selected===r.id?<>Chiudi righe <ChevronUp size={15}/></>:<>Righe <ChevronDown size={15}/></>}</button>}</td></tr>
+ {selected===r.id&&<Righe id={r.id} numero={r.numero} request={request}/>}</Fragment>)}</tbody></table></div>}
+ {!!page.dati.length&&pager}
+ </>}
+ </fieldset></>
+}

@@ -1,3 +1,8 @@
+import {useUscita} from './lib/uscita'
+import {MapPinned} from 'lucide-react'
+import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
+import {z} from 'zod'
+import type {Contatto} from './lib/anagrafiche'
 import {Registro} from './Email'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiCliente } from './lib/anagrafiche'
@@ -14,7 +19,6 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   const searchRef=useRef<HTMLInputElement>(null)
   const sequence=useRef(0)
   const [query,setQuery]=useState('')
-  const [descrizione,descrivi]=useState(''),[criterio,modo]=useState('inizia'),[famiglia,fam]=useState('')
   const [lastQuery,setLastQuery]=useState('')
   const [rows,setRows]=useState<(Summary|Articolo)[]>([])
   const [busy,setBusy]=useState(false)
@@ -46,12 +50,12 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       .catch(e=>{if(active&&seq===sequence.current)setError(e instanceof Error?e.message:'Ricerca non disponibile')})
     return()=>{active=false}
   },[mandante,tipo,request])
-  async function search(q=tipo==='clienti'?query:new URLSearchParams({codice:query,descrizione,criterio,famiglia}).toString(),next=0){
+  async function search(q=query,next=0){
     if(busy&&editing===null)return
     const seq=++sequence.current
     setBusy(true);setError('');setRows([]);setLoaded(false)
     try{
-      const result=await request<{dati:(Summary|Articolo)[];altre:boolean}>(url()+'&'+(tipo==='clienti'?'q='+encodeURIComponent(q):q)+'&offset='+next)
+      const result=await request<{dati:(Summary|Articolo)[];altre:boolean}>(url()+'&q='+encodeURIComponent(q)+'&offset='+next)
       if(seq!==sequence.current)return
       setRows(result.dati);setMore(result.altre);setOffset(next);setLastQuery(q);setLoaded(true)
     }catch(e){showError(e)}finally{setBusy(false)}
@@ -63,63 +67,94 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       setEditing({id:identifier,revisione,dati})
     }catch(e){showError(e)}finally{setBusy(false)}
   }
-  function setContatti(email_referenti:DatiCliente['email_referenti']){
-    if(editing)setEditing({...editing,dati:{...editing.dati,email_referenti}})
+  const [book,showBook]=useState<Contatto[]|null>(null)
+  const [bookError,invalid]=useState('')
+  function rubrica(add:boolean){
+    if(!editing)return
+    invalid('')
+    showBook(add?[...editing.dati.email_referenti,{nome:'',email:''}]:editing.dati.email_referenti)
   }
-  async function save(e:FormEvent){
-    e.preventDefault();if(!editing||busy||!scrivi)return
+  function applyContacts(){
+    if(!book||!editing||!scrivi)return
+    const list=book.map(r=>({nome:r.nome.trim(),email:r.email.trim()}))
+    if(list.some(r=>!z.email().safeParse(r.email).success)){invalid('Completa le email dei referenti o rimuovi le righe vuote.');return}
+    const emails=[editing.dati.email.trim(),...list.map(r=>r.email)].filter(Boolean).map(e=>e.toLowerCase())
+    if(new Set(emails).size!==emails.length){invalid('Indirizzo duplicato tra email principale e referenti.');return}
+    setEditing({...editing,dati:{...editing.dati,email_referenti:list}});showBook(null);setError('')
+  }
+  const controls=<div className="ap-actions">
+    {scrivi&&<button type="button" className="ap-primary" onClick={applyContacts}>Applica alla scheda</button>}
+    <button type="button" className="ap-secondary" onClick={()=>showBook(null)}>{scrivi?'Annulla':'Chiudi'}</button>
+  </div>
+  useUscita(editing&&scrivi?{nome:editing.dati.ragione_sociale.trim()?'Cliente · '+editing.dati.ragione_sociale:'Nuovo cliente',occupato:busy,salva:esci=>void save(undefined,esci)}:null)
+  async function save(e?:FormEvent,esci?:()=>void){
+    e?.preventDefault();if(!editing||busy||!scrivi)return
+    if(!editing.dati.ragione_sociale.trim()||!editing.dati.partita_iva.trim()){setError('Ragione sociale e partita IVA sono obbligatorie.');return}
     const result=schemaCliente.safeParse(editing.dati)
-    if(!result.success){setError(result.error.issues.find(i=>i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica codice cliente, ragione sociale, email e lunghezza dei campi.');return}
+    if(!result.success){setError(result.error.issues.find(i=>i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica ragione sociale, partita IVA, email e lunghezza dei campi.');return}
     setBusy(true);setError('');setMessage('')
     try{
-      await request<{id:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione})})
-      setEditing(null);setMessage('Scheda salvata nel database.');setQuery(result.data.codice_cliente)
-      await search(result.data.codice_cliente)
+      const saved=await request<{id:string;codice_cliente:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione})})
+      setEditing(null);setMessage('Cliente '+saved.codice_cliente+' salvato.');setQuery(saved.codice_cliente)
+      if(esci){esci();return}
+      await search(saved.codice_cliente)
     }catch(e){showError(e)}finally{setBusy(false)}
   }
+  const address=editing?.dati
+  const destination=address&&address.indirizzo.trim()&&(address.citta.trim()||address.cap.trim())
+    ?[address.indirizzo,address.cap,address.citta,address.provincia].map(x=>x.trim()).filter(Boolean).join(', '):''
   const actions=editing&&<div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
   const pager=loaded&&<div className="flex gap-2"><button className={secondary} disabled={busy||!offset} onClick={()=>void search(lastQuery,Math.max(0,offset-50))}>Precedente</button><button className={secondary} disabled={busy||!more} onClick={()=>void search(lastQuery,offset+50)}>Successiva</button></div>
   const buttons=<><button type="button" data-f2="search" disabled={busy} className={btn} onClick={()=>{if(!document.activeElement?.closest('form'))searchRef.current?.focus();void search()}}>Cerca · F2</button>
         {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}</>
   return <section className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
-    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Puoi combinare codice, descrizione e famiglia.'}</p>
+    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca anche con una parte del codice, della descrizione o della famiglia.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
     {editing?<form onSubmit={save} className="space-y-4">
       <h3 className="font-semibold">{editing.id?'Scheda cliente':'Nuovo cliente'}</h3>
       {actions}
+      <p className="text-sm text-slate-600">* Ragione sociale e partita IVA sono obbligatorie. Il codice cliente è automatico e non modificabile.</p>
       {editing.id&&<details className="ap-mail-entry" key={editing.id}><summary>Email inviate</summary><Registro request={request} mandante={mandante} cliente={editing.id}/></details>}
-      <fieldset disabled={busy||!scrivi} className="grid gap-3 sm:grid-cols-2">
-        {campiCliente.map(([key,label,max])=><label key={key} className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
-          {label}{(key==='codice_cliente'||key==='ragione_sociale')?' *':''}
-          {key==='note'?<textarea rows={3} maxLength={max} className="mt-1 w-full rounded border p-2" value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})}/>:<input required={key==='codice_cliente'||key==='ragione_sociale'} type={key==='email'?'email':'text'} maxLength={max} value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})} className="mt-1 w-full rounded border p-2"/>}
-        </label>)}
-        <div className="sm:col-span-2 space-y-3 rounded-lg border p-3">
-          <h4 className="font-semibold">Email referenti</h4>
-          <p className="text-sm text-slate-600">Per ogni invio puoi scegliere il principale o uno dei referenti.</p>
-          {editing.dati.email_referenti.map((r,i)=><div key={i} className="flex flex-wrap items-end gap-2">
-            <label className="ap-label flex-1 min-w-[160px]">Nome o ufficio (facoltativo)
-              <input value={r.nome} maxLength={120} placeholder="Es. Ufficio acquisti" onChange={e=>setContatti(editing.dati.email_referenti.map((v,j)=>j===i?{...v,nome:e.target.value}:v))}/>
+      <Dialog open={book!==null} onOpenChange={v=>{if(!v)showBook(null)}}>
+        <DialogContent className="ap-dialog" onOpenAutoFocus={e=>{e.preventDefault();document.querySelector<HTMLInputElement>('[data-last-contact]')?.focus()}}>
+          <DialogTitle>Referenti email</DialogTitle>
+          <DialogDescription>{editing.dati.ragione_sociale||'Nuovo cliente'}{scrivi?' · Applica le modifiche, poi premi “Salva cliente” nella scheda.':''}</DialogDescription>
+          {controls}
+          {book?.map((r,i)=><div key={i} className="flex flex-wrap gap-2 items-end rounded border p-3">
+            <label className="ap-label flex-1 min-w-[145px]">Nome referente {i+1}
+              <input readOnly={!scrivi} data-last-contact={i===book.length-1?'true':undefined} value={r.nome} maxLength={120} placeholder="Nome o ufficio" onChange={e=>showBook(book.map((v,j)=>j===i?{...v,nome:e.target.value}:v))}/>
             </label>
             <label className="ap-label flex-1 min-w-[190px]">Email referente {i+1}
-              <input required type="email" maxLength={254} value={r.email} onChange={e=>setContatti(editing.dati.email_referenti.map((v,j)=>j===i?{...v,email:e.target.value}:v))}/>
+              <input readOnly={!scrivi} required type="email" maxLength={254} value={r.email} onChange={e=>showBook(book.map((v,j)=>j===i?{...v,email:e.target.value}:v))}/>
             </label>
-            {scrivi&&<button type="button" className={secondary} aria-label={'Rimuovi referente '+(i+1)} onClick={()=>setContatti(editing.dati.email_referenti.filter((_,j)=>i!==j))}>Rimuovi</button>}
+            {scrivi&&<button type="button" className="ap-secondary" aria-label={'Rimuovi referente '+(i+1)} onClick={()=>showBook(book.filter((_,j)=>i!==j))}>Rimuovi</button>}
           </div>)}
-          {scrivi&&<button className={secondary} type="button" disabled={editing.dati.email_referenti.length>=20} onClick={()=>setContatti([...editing.dati.email_referenti,{nome:'',email:''}])}>+ Aggiungi referente</button>}
-        </div>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={editing.dati.attivo} onChange={e=>setEditing({...editing,dati:{...editing.dati,attivo:e.target.checked}})}/>Cliente attivo</label>
+          {scrivi&&book&&book.length<20&&<button className="ap-secondary" type="button" onClick={()=>showBook([...book,{nome:'',email:''}])}>+ Aggiungi referente email</button>}
+          {bookError&&<p role="alert" className="ap-error">{bookError}</p>}
+          {controls}
+        </DialogContent>
+      </Dialog>
+      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+        {campiCliente.filter(([key])=>key!=='referente').map(([key,label,max])=><div key={key} className={key==='note'?'sm:col-span-2':''}><label className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
+          {label}{(key==='partita_iva'||key==='ragione_sociale')?' *':''}
+          {key==='note'?<textarea disabled={!scrivi} rows={3} maxLength={max} className="mt-1 w-full rounded border p-2" value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})}/>:<input disabled={!scrivi} readOnly={key==='codice_cliente'} placeholder={key==='codice_cliente'?'Automatico al salvataggio':undefined} required={key==='partita_iva'||key==='ragione_sociale'} type={key==='email'?'email':'text'} maxLength={max} value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})} className="mt-1 w-full rounded border p-2"/>}
+        </label>
+        {key==='indirizzo'&&<div className="ap-actions mt-2">
+          {destination?<a className="ap-secondary" target="_blank" rel="noopener noreferrer" aria-label="Mappa · Calcola percorso in Google Maps" title="Calcola percorso in Google Maps" href={'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',destination})}><MapPinned size={17}/> Mappa</a>
+          :<><button type="button" className="ap-secondary" disabled><MapPinned size={17}/> Mappa</button><small>Inserisci indirizzo e città o CAP.</small></>}
+        </div>}
+        {key==='email'&&<div className="ap-actions mt-2">
+          {scrivi&&<button className={secondary} type="button" disabled={editing.dati.email_referenti.length>=20} onClick={()=>rubrica(true)}>+ Aggiungi referente email</button>}
+          {!!editing.dati.email_referenti.length&&<button className={secondary} type="button" onClick={()=>rubrica(false)}>Visualizza referenti email ({editing.dati.email_referenti.length})</button>}
+        </div>}</div>)}
+        <label className="flex items-center gap-2"><input disabled={!scrivi} type="checkbox" checked={editing.dati.attivo} onChange={e=>setEditing({...editing,dati:{...editing.dati,attivo:e.target.checked}})}/>Cliente attivo</label>
       </fieldset>
       {actions}
     </form>:<>
       <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void search()}}>
-        <label className="min-w-[180px] flex-1 text-sm">{tipo==='clienti'?'Codice, parte della ragione sociale o città':'Codice articolo'}<input ref={searchRef} value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} readOnly={busy} className="mt-1 w-full rounded border p-2"/></label>
-        {tipo==='articoli'&&<>
-          <label className="ap-label">Criterio descrizione<select disabled={busy} value={criterio} onChange={e=>modo(e.target.value)}><option value="inizia">Inizia con</option><option value="contiene">Contiene</option></select></label>
-          <label className="ap-label flex-1 min-w-[170px]">Descrizione prodotto<input disabled={busy} maxLength={100} value={descrizione} onChange={e=>descrivi(e.target.value)}/></label>
-          <label className="ap-label">Famiglia<input disabled={busy} maxLength={100} value={famiglia} onChange={e=>fam(e.target.value)}/></label>
-        </>}
+        <label className="min-w-[180px] flex-1 text-sm">{tipo==='clienti'?'Codice, parte della ragione sociale o città':'Codice, descrizione o famiglia'}<input ref={searchRef} value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} readOnly={busy} className="mt-1 w-full rounded border p-2"/></label>
         {buttons}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1}>Cerca</button>
       </form>

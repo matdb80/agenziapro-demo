@@ -17,9 +17,9 @@ export const vuotoCliente = ():DatiCliente => ({
   ...Object.fromEntries(campiCliente.map(([key])=>[key,''])) as Record<CampoCliente,string>,attivo:true,email_referenti:[],
 })
 const shape = Object.fromEntries(campiCliente.map(([key,,max])=>[
-  key,z.string().trim().min(key==='codice_cliente'||key==='ragione_sociale'?1:0).max(max),
+  key,z.string().trim().min(key==='partita_iva'||key==='ragione_sociale'?1:0).max(max),
 ])) as Record<CampoCliente,z.ZodString>
-export const schemaCliente = z.object({...shape,attivo:z.boolean(),email_referenti:z.array(contatto).max(20).optional()}).strict()
+export const schemaCliente = z.object({...shape,codice_cliente:shape.codice_cliente.default(''),attivo:z.boolean(),email_referenti:z.array(contatto).max(20).optional()}).strict()
   .refine(d=>!d.email||z.email().safeParse(d.email).success,{path:['email'],message:'Email non valida'})
   .refine(d=>{
     const emails=[d.email,...(d.email_referenti??[]).map(r=>r.email)].filter(Boolean).map(e=>e.toLowerCase())

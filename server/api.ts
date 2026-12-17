@@ -1,3 +1,4 @@
+import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
 import { createHash } from 'node:crypto'
 import { schemaSalvaCliente, campiCliente } from '../src/lib/anagrafiche'
@@ -15,7 +16,7 @@ export type WithSession = <T>(hash: string, fn: (db: ScopedQuery) => Promise<T>)
 export type WithIdentity<C> = <T>(identity: C, fn: (db: ScopedQuery) => Promise<T>, write?:boolean) => Promise<T>
 
 // Solo colonne interne. La stringa dell'utente resta il parametro $2, anche per % e _.
-function containsName(column:'ragione_sociale'|'cliente_nome'){
+function containsName(column:'ragione_sociale'|'cliente_nome'|'c.ragione_sociale'|'descrizione'){
   const compact=(field:string)=>`regexp_replace(translate(lower(${field}), 'àáèéìíòóùúÀÁÈÉÌÍÒÓÙÚ', 'aaeeiioouuaaeeiioouu'), '[[:space:].,‘’''/_-]+', '', 'g')`
   return `(strpos(lower(${column}),lower($2))>0 OR
     strpos(${compact(column)},nullif(${compact('$2')},''))>0)`
@@ -36,7 +37,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
-    const aree = ['/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
+    const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
     const scheda = /^\/api\/clienti\/([^/]+)$/.exec(url.pathname)
     const clienti = url.pathname === '/api/clienti' || !!scheda
@@ -45,7 +46,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (!!authenticate&&url.pathname==='/api/email'&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    const write = (!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
     if (!aree.includes(url.pathname) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
@@ -53,6 +54,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       const match = token.exec(header)
       const identity = authenticate ? await authenticate(header) : match ? hashToken(match[1]) : null
       if (!identity) return json({ error: 'Accesso richiesto' }, 401)
+      if(authenticate&&url.pathname==='/api/repository')return await repositoryApi(request,url,identity,withSession as WithIdentity<C|string>)
       if(url.pathname==='/api/email')return await mailApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       return await (withSession as WithIdentity<C | string>)(identity, async db => {
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
@@ -76,6 +78,10 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const order = await db.query('SELECT id FROM agenzia.ordini WHERE id=$1', [righe[1]])
           if (!order.rows.length) return json({ error: 'Ordine non trovato' }, 404)
           const result = await db.query(
+            authenticate?`SELECT r.id,r.posizione,coalesce(r.articolo_id,(
+              SELECT (array_agg(a.id))[1] FROM agenzia.articoli a WHERE a.agenzia_id=r.agenzia_id AND a.mandante_id=r.mandante_id AND a.codice=r.codice_snapshot HAVING count(*)=1
+            )) AS articolo_id,r.codice_snapshot,r.descrizione_snapshot,r.quantita,r.um,r.listino_unitario,r.sconti_sequenza,r.netto_unitario,r.importo
+            FROM agenzia.righe_ordine r WHERE r.ordine_id=$1 ORDER BY r.posizione`:
             'SELECT id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,sconti_sequenza,netto_unitario,importo FROM agenzia.righe_ordine WHERE ordine_id=$1 ORDER BY posizione',
             [righe[1]],
           )
@@ -151,12 +157,14 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
               return json(r.rows[0].calcolo)
             }
             const v=schemaSalvaBozza.safeParse(parsed);if(!v.success)return json({error:'Bozza non valida: controlla i campi e ricalcola.'},400)
+            const origine=await db.query('SELECT cliente_mandante_id FROM agenzia.ordini WHERE id=$1 AND mandante_id=$2',[v.data.id,mandante])
+            if(origine.rows.length&&origine.rows[0].cliente_mandante_id!==v.data.dati.cliente_id)return json({error:'Il cliente della revisione deve coincidere con quello dell’ordine originale.'},400)
             const r=await db.query('SELECT agenzia.salva_bozza($1,$2,$3,$4::jsonb,$5) AS bozza',[mandante,v.data.id,v.data.revisione,JSON.stringify(v.data.dati),v.data.versione_calcolo])
             return json({...r.rows[0].bozza as Record<string,unknown>,dati:v.data.dati},v.data.revisione===0?201:200)
           }
           if(bozza){
             if(!uuid.test(bozza[1]))return json({error:'Identificativo non valido'},400)
-            const r=await db.query('SELECT b.id,b.numero,b.revisione,r.dati,r.calcolo FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione WHERE b.id=$1 AND b.mandante_id=$2',[bozza[1],mandante])
+            const r=await db.query('SELECT b.id,b.numero,b.revisione,r.dati,r.calcolo,o.numero AS ordine_originale FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione LEFT JOIN agenzia.ordini o ON o.id=b.id AND o.mandante_id=b.mandante_id WHERE b.id=$1 AND b.mandante_id=$2',[bozza[1],mandante])
             return r.rows.length?json(r.rows[0]):json({error:'Bozza non trovata'},404)
           }
           if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
@@ -185,8 +193,10 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             const result=schemaSalvaCliente.safeParse(parsed)
             if(!result.success)return json({error:'Controlla i campi obbligatori, i limiti e il formato email.'},400)
             if(!!scheda !== (result.data.revisione!==null))return json({error:'Revisione non valida'},400)
+            if(!scheda&&result.data.dati.codice_cliente)return json({error:'Il codice cliente viene assegnato automaticamente.'},400)
             const saved=await db.query('SELECT agenzia.salva_cliente($1,$2,$3,$4::jsonb) AS id',[mandante,scheda?.[1]??null,result.data.revisione,JSON.stringify(result.data.dati)])
-            return json(saved.rows[0],scheda?200:201)
+            const created=await db.query('SELECT id,codice_cliente FROM agenzia.clienti_mandanti WHERE id=$1 AND mandante_id=$2',[saved.rows[0].id,mandante])
+            return json(created.rows[0],scheda?200:201)
           }
           if(scheda){
             const result=await db.query('SELECT '+columns+' FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND id=$2',[mandante,scheda[1]])
@@ -194,32 +204,51 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           }
           const q=url.searchParams.get('q')?.trim()??''
           if(q.length>100)return json({error:'Ricerca troppo lunga'},400)
-          if(articoli&&['codice','descrizione','famiglia','criterio'].some(k=>url.searchParams.has(k))){
+          if(articoli){
             const [cod,desc,fam]=['codice','descrizione','famiglia'].map(k=>url.searchParams.get(k)?.trim()??'')
-            const mode=url.searchParams.get('criterio')??'inizia'
-            if(!['inizia','contiene'].includes(mode)||[cod,desc,fam].some(s=>s.length>100))return json({error:'Filtro non valido'},400)
+            if([cod,desc,fam].some(s=>s.length>100))return json({error:'Filtro non valido'},400)
             const result=await db.query(`SELECT id,codice,descrizione,famiglia FROM agenzia.articoli
-             WHERE mandante_id=$1 AND (strpos(lower(codice),lower($2))>0 OR
-              ($2 NOT LIKE '%.%' AND strpos(replace(lower(codice),'.',''),lower($2))>0))
-             AND (CASE WHEN $4='inizia' THEN strpos(lower(ltrim(descrizione)),lower($3))=1 ELSE strpos(lower(descrizione),lower($3))>0 END)
-             AND strpos(lower(coalesce(famiglia,'')),lower($5))>0
-             ORDER BY (lower(codice)=lower($2)) DESC,(replace(lower(codice),'.','')=lower($2)) DESC,
-              (strpos(lower(codice),lower($2))=1) DESC,codice,id LIMIT $6 OFFSET $7`,[mandante,cod,desc,mode,fam,+limit+1,+offset])
+             WHERE mandante_id=$1 AND ($2='' OR strpos(lower(codice),lower($2))>0 OR
+               strpos(replace(lower(codice),'.',''),nullif(replace(lower($2),'.',''),''))>0 OR
+               ${containsName('descrizione')} OR strpos(lower(coalesce(famiglia,'')),lower($2))>0)
+             AND (strpos(lower(codice),lower($3))>0 OR strpos(replace(lower(codice),'.',''),nullif(replace(lower($3),'.',''),''))>0)
+             AND strpos(lower(descrizione),lower($4))>0 AND strpos(lower(coalesce(famiglia,'')),lower($5))>0
+             ORDER BY (lower(codice)=lower($2)) DESC,(replace(lower(codice),'.','')=replace(lower($2),'.','')) DESC,
+              (strpos(lower(codice),lower($2))=1) DESC,codice,id LIMIT $6 OFFSET $7`,[mandante,q,cod,desc,fam,+limit+1,+offset])
             return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,limit:+limit,offset:+offset})
           }
-          const search=clienti
-            ? `SELECT id,codice_cliente,ragione_sociale,citta,attivo FROM agenzia.clienti_mandanti
+          const search=`SELECT id,codice_cliente,ragione_sociale,citta,attivo FROM agenzia.clienti_mandanti
                WHERE mandante_id=$1 AND (NOT $5::boolean OR attivo)
                AND ($2='' OR strpos(lower(codice_cliente),lower($2))>0 OR ${containsName('ragione_sociale')} OR strpos(lower(citta),lower($2))>0)
                ORDER BY (lower(codice_cliente)=lower($2)) DESC,${containsName('ragione_sociale')} DESC,ragione_sociale,id LIMIT $3 OFFSET $4`
-            : 'SELECT id,codice,descrizione,famiglia FROM agenzia.articoli WHERE mandante_id=$1 AND (strpos(lower(codice),lower($2))>0 OR strpos(lower(descrizione),lower($2))>0 OR strpos(lower(coalesce(famiglia,\'\')),lower($2))>0 OR $2=\'\') ORDER BY (lower(codice)=lower($2)) DESC,codice,id LIMIT $3 OFFSET $4'
-          const result=await db.query(search,[mandante,q,+limit+1,+offset,...(clienti?[url.searchParams.get('attivi')==='1']:[])])
+          const result=await db.query(search,[mandante,q,+limit+1,+offset,url.searchParams.get('attivi')==='1'])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,limit:+limit,offset:+offset})
         }
         const ordini = url.pathname === '/api/ordini'
         const privilege = ordini ? 'ordini.leggi' : 'fatture.leggi'
         const allowed = await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito', [user.agenzia_id, mandante, privilege])
         if (!allowed.rows[0]?.consentito) return json({ error: 'Accesso negato' }, 403)
+        if(authenticate&&url.searchParams.has('q')){
+          const q=url.searchParams.get('q')?.trim()??''
+          if(q.length>100)return json({error:'Ricerca troppo lunga'},400)
+          const line=`EXISTS(SELECT FROM agenzia.righe_ordine r WHERE r.ordine_id=o.id AND r.mandante_id=o.mandante_id
+            AND (strpos(lower(r.codice_snapshot),lower($2))>0 OR
+              strpos(replace(lower(r.codice_snapshot),'.',''),nullif(replace(lower($2),'.',''),''))>0))`
+          const linked=ordini?line:`EXISTS(SELECT FROM agenzia.fatture_ordini fo JOIN agenzia.ordini o ON o.id=fo.ordine_id
+             WHERE fo.fattura_id=f.id AND o.mandante_id=f.mandante_id AND o.cliente_mandante_id=f.cliente_mandante_id
+             AND (strpos(lower(o.numero),lower($2))>0 OR ${line}))`
+          const alias=ordini?'o':'f',data=ordini?'data_ordine':'data_documento'
+          const stmt=`SELECT ${alias}.id,${alias}.numero,${alias}.imponibile,${alias}.valuta,${alias}.${data}::text AS ${data},
+            ${ordini?'o.stato,o.cliente_mandante_id,c.codice_cliente,b.numero AS bozza_numero,b.revisione AS bozza_rev':'f.natura,f.verificato'},c.ragione_sociale
+            FROM agenzia.${ordini?'ordini o':'documenti_fatturazione f'}
+            LEFT JOIN agenzia.clienti_mandanti c ON c.id=${alias}.cliente_mandante_id AND c.mandante_id=${alias}.mandante_id
+            ${ordini?'LEFT JOIN agenzia.bozze_ordini b ON b.id=o.id AND b.mandante_id=o.mandante_id':''}
+            WHERE ${alias}.mandante_id=$1 AND ($2='' OR strpos(lower(${alias}.numero),lower($2))>0
+             OR ${containsName('c.ragione_sociale')} OR ${linked})
+            ORDER BY (lower(${alias}.numero)=lower($2)) DESC,${alias}.${data} DESC,${alias}.id LIMIT $3 OFFSET $4`
+          const {rows}=await db.query(stmt,[mandante,q,+limit+1,+offset])
+          return json({dati:rows.slice(0,+limit),altre:rows.length>+limit,limit:+limit,offset:+offset})
+        }
         const statement = ordini
           ? 'SELECT id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile FROM agenzia.ordini WHERE mandante_id=$1 ORDER BY data_ordine DESC,id LIMIT $2 OFFSET $3'
           : 'SELECT id,mandante_id,cliente_mandante_id,numero,data_documento,natura,valuta,imponibile,verificato FROM agenzia.documenti_fatturazione WHERE mandante_id=$1 ORDER BY data_documento DESC,id LIMIT $2 OFFSET $3'

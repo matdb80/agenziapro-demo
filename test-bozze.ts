@@ -1,3 +1,4 @@
+import {valuta,applicata,prezzo} from './src/lib/fasce'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
@@ -13,7 +14,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -40,6 +41,7 @@ try{
  await check('anno senza listino',calc({...data(),anno_listino:2030}),400)
  await check('quantita zero',calc(data('0')),400)
  await check('oltre tre decimali',calc(data('1.0001')),400)
+ await check('ordine storico 48 righe intere',calc({...data(),righe:Array.from({length:48},()=>data().righe[0])}),200)
  const p=await check<CalcoloBozza>('promozione soglia inclusa',calc(data()),200)
  assert.equal(p.righe[0].netto,75);assert.equal(p.imponibile,1470)
  const hist='/api/storico-articolo?mandante='+ma+'&cliente='+id(41)+'&articolo='+id(81)
@@ -67,6 +69,19 @@ try{
  const activity='/api/storico-cliente?mandante='+ma+'&cliente='+id(41)+'&anno=2026'
  const onlyOrders=await check<{ordini:unknown[];fatture:unknown}>('storico cliente senza diritto fatture',call(activity),200);assert.equal(onlyOrders.ordini.length,1);assert.equal(onlyOrders.fatture,null)
  await db.query("INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,'fatture.leggi')",[a,u,ma])
+ const find=async(kind:string,q:string,n:number)=>{
+  const page=await check<{dati:unknown[]}>(kind+' filtro '+q,call('/api/'+kind+'?mandante='+ma+'&q='+encodeURIComponent(q)),200)
+  assert.equal(page.dati.length,n)
+ }
+ await find('ordini','tE sin',1)
+ await find('ordini','st-001',1)
+ await find('ordini','002-a',1)
+ await find('ordini','002-b',0)
+ await find('fatture','002-a',0)
+ await db.query("INSERT INTO agenzia.fatture_ordini SELECT id,$1 FROM agenzia.documenti_fatturazione WHERE mandante_id=$2",[id(51),ma])
+ await find('fatture','002-a',1)
+ await find('fatture','st-001',1)
+ await find('fatture','sintetico',1)
  const both=await check<{ordini:unknown[];fatture:{imponibile:string;natura:string;verificato:boolean}[]}>('ordini separati da fatture verificate',call(activity),200)
  assert.equal(both.ordini.length,1);assert.equal(Number(both.fatture[0].imponibile),100);assert.equal(both.fatture[0].natura,'fattura');assert.equal(both.fatture[0].verificato,true)
  await check('storico cliente estraneo negato',call(activity.replace(id(41),id(42))),404)
@@ -88,10 +103,17 @@ try{
  await check('sconto manuale senza diritto',calc(manual,'limited'),403)
  const man=await check<CalcoloBozza>('sconto manuale autorizzato',calc(manual),200)
  assert.equal(man.righe[0].netto,3.002);assert.equal(man.righe[0].importo,36.02)
- const lookup='/api/articoli?mandante='+ma+'&descrizione=sintetico'
- for(const [suffix,count] of [['',0],['&criterio=contiene',3],['&criterio=contiene&codice=002',1]] as const)assert.equal((await check<{dati:unknown[]}>('filtro '+suffix,call(lookup+suffix),200)).dati.length,count)
+ const lookup='/api/articoli?mandante='+ma+'&q=tEtIc'
+ for(const [suffix,count] of [['',3],['&codice=002',1]] as const)assert.equal((await check<{dati:unknown[]}>('filtro '+suffix,call(lookup+suffix),200)).dati.length,count)
  const endpoint=prices.replace('listini-articolo','scaglioni')
  const fasce=[{tipo:'extra',soglia:10,valore:10},{tipo:'netto',soglia:20,valore:61.5},{tipo:'sconto',soglia:30,valore:42}]
+ const visuali=fasce.map(f=>({...f,soglia:String(f.soglia),valore:String(f.valore).replace('.',',')})).reverse()
+ assert.deepEqual(valuta(visuali).fasce,fasce)
+ assert.equal(valuta([...visuali,visuali[0]]).ok,false)
+ assert.equal(valuta([{soglia:'10',valore:'100',tipo:'extra'}]).ok,false)
+ assert.equal(applicata(fasce,9.999),undefined)
+ for(const [q,n] of [[10,81],[19.999,81],[20,61.5],[30,58]])assert.equal(prezzo(applicata(fasce,q)!,100,10),n)
+ ok('simulazione fasce e virgole, soglie incluse, limiti e duplicati')
  const put=(f=fasce,revisione=0,user='editor')=>call(endpoint,'PUT',user,{revisione,fasce:f})
  await check('fasce vietate',put(fasce,0,'limited'),403)
  await check('cliente estraneo',call(endpoint.replace(id(41),id(42))),404)
@@ -123,6 +145,26 @@ try{
  await check('simula conferma',call(mail,'POST','editor',posta),201)
  await check('doppio invio bloccato',call(mail,'POST','editor',posta),409)
  const doc={...posta,id:id(302),ordine:null,allegati:[{filename:'brochure.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')}]}
+ const repo='/api/repository?mandante='+ma
+ const file=doc.allegati[0]
+ const archive=(mandanti=[ma],user='editor',filename=file.filename)=>call(repo,'POST',user,{documenti:[{file:{...file,filename},mandanti}]})
+ await check('file non valido',call(repo,'POST','editor',{documenti:[{file:{...file,filename:'finto.xls'},mandanti:[ma]}]}),400)
+ await check('cartella non autorizzata',archive([ma,mb]),403)
+ await check('archiviazione in sola lettura vietata',archive([ma],'limited'),403)
+ await check('archiviazione documento',archive(),201)
+ assert.equal((await check<{aggiunte:number}>('stesso contenuto rinominato',archive([ma],'editor','altra.pdf'),200)).aggiunte,0)
+ const cartella=await check<{dati:{id:string;impronta:string}[]}>('cartella e ricerca nome',call(repo+'&q=chur'),200)
+ assert.equal(cartella.dati.length,1)
+ const fileId=cartella.dati[0].id, impronte=[cartella.dati[0].impronta]
+ assert.deepEqual((await check<{presenti:string[]}>('verifica duplicato',call(repo,'POST','editor',{impronte}),200)).presenti,impronte)
+ await check('file non divulgato',call(repo.replace(ma,mb)+'&id='+fileId,'GET','other'),404)
+ assert.deepEqual(await check('riuso allegato',call(repo+'&id='+fileId),200),file)
+ const mc=id(128)
+ await db.query("INSERT INTO agenzia.mandanti VALUES ($1,$2,'SINT-C','Terza ditta')",[mc,a])
+ await db.query("INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,'clienti.leggi'),($1,$2,$3,'clienti.scrivi')",[a,u,mc])
+ await check('condivisione in due cartelle',archive([ma,mc]),201)
+ assert.deepEqual(await check('allegato seconda cartella',call(repo.replace(ma,mc)+'&id='+fileId),200),file)
+ assert.equal((await db.query<{n:number}>('SELECT count(*)::int n FROM agenzia.documenti_interni')).rows[0].n,1)
  await check('documentazione senza permesso',call(mail,'POST','limited',doc),403)
  await check('allegato non valido',call(mail,'POST','editor',{...doc,allegati:[{filename:'falso.xlsx',content:'YWFhYWFhYWFhYQ=='}]}),400)
  await check('documentazione PDF',call(mail,'POST','editor',doc),201)
@@ -159,5 +201,15 @@ try{
  await assert.rejects(withIdentity('editor',tx=>tx.query('UPDATE agenzia.bozze_ordini SET revisione=9'),true),e=>(e as {code:string}).code==='42501');ok('scrittura diretta bloccata')
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical);ok('storico immutato')
  assert.equal((await db.query<{n:number}>("SELECT count(*)::int AS n FROM agenzia.audit WHERE azione LIKE 'bozza.%'")).rows[0].n,2);ok('audit solo per salvataggi riusciti')
+ const righe=await check<{dati:{articolo_id:string}[]}>('collegamento articoli per modifica',call('/api/ordini/'+id(51)+'/righe'),200)
+ assert.equal(righe.dati[0].articolo_id,id(81))
+ const ordine=await check<CalcoloBozza>('ricalcolo modifica',calc(data()),200)
+ await check('cliente originale protetto',save({...body,id:id(51),dati:{...data(),cliente_id:id(42)}}),400)
+ await check('modifica collegata',save({...body,id:id(51),versione_calcolo:ordine.versione_calcolo}),201)
+ const edit=await check<BozzaSalvata>('riapertura ordine in modifica',call(url('/'+id(51))),200)
+ assert.equal(edit.ordine_originale,'TEST-001')
+ const arch=await check<{dati:{bozza_rev:number}[]}>('revisione visibile in archivio',call('/api/ordini?mandante='+ma+'&q=TEST-001'),200)
+ assert.equal(arch.dati[0].bozza_rev,1)
+ assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

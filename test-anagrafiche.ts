@@ -11,7 +11,7 @@ const u=id(71),reader=id(72),other=id(73)
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
-  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql','db/migrations/010_codici_cliente.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
   await db.query("INSERT INTO agenzia.mandanti(id,agenzia_id,codice,nome) VALUES ($1,$2,'TEST-C','Mandante C')",[mc,a])
   await db.query("INSERT INTO agenzia.clienti_mandanti(agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES ($1,$2,$3,'0001','Condiviso C')",[a,mc,ca])
   await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other')",[u,a,reader,other,b])
@@ -26,7 +26,7 @@ try{
   const call=(path:string,method='GET',user='editor',body?:unknown)=>api(new Request('https://test.invalid'+path,{method,headers:{authorization:user?'Bearer '+user:'','content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}))
   const cli=(mandante=ma,client='')=>'/api/clienti'+(client?'/'+client:'')+'?mandante='+mandante
   const contatti=[{nome:'Acquisti',email:'ordini@example.org'},{nome:'',email:'info@example.org'}]
-  const data={...vuotoCliente(),email_referenti:contatti,codice_cliente:'0002',ragione_sociale:'Cliente prova',email:'test@example.invalid',citta:'Belluno'}
+  const data={...vuotoCliente(),email_referenti:contatti,partita_iva:'12345678901',ragione_sociale:'Cliente prova',email:'test@example.invalid',citta:'Belluno'}
   async function check(label:string,response:Promise<Response>,status:number){
     const r=await response;const json=await r.json() as {id:string;revisione:number;codice_cliente:string;attivo:boolean;dati:Record<string,unknown>[]};assert.equal(r.status,status,label+': '+JSON.stringify(json));ok(label);return json
   }
@@ -39,7 +39,10 @@ try{
   await check('cliente altra agenzia',call(cli(mb)),403)
   await check('ID estraneo non divulgato',call(cli(ma,cmb)),404)
   await check('lettore non crea',call(cli(),'POST','reader',{dati:data,revisione:null}),403)
-  await check('codice obbligatorio',call(cli(),'POST','editor',{dati:{...data,codice_cliente:' '},revisione:null}),400)
+  await check('codice manuale vietato',call(cli(),'POST','editor',{dati:{...data,codice_cliente:'0002'},revisione:null}),400)
+  for(const field of ['partita_iva','ragione_sociale']){
+    await check(field+' obbligatoria',call(cli(),'POST','editor',{dati:{...data,[field]:'   '},revisione:null}),400)
+  }
   await check('email malformata',call(cli(),'POST','editor',{dati:{...data,email:'x'},revisione:null}),400)
   await check('campi fuori schema',call(cli(),'POST','editor',{dati:{...data,agenzia_id:b},revisione:null}),400)
   for(const email of ['non-valida','TEST@example.invalid','ORDINI@example.org']){
@@ -50,7 +53,8 @@ try{
   assert.deepEqual(Reflect.get(saved,'email_referenti'),contatti)
   assert.equal(Reflect.get(saved,'email'),data.email)
   assert.equal(saved.revisione,1);assert.equal(saved.codice_cliente,'0002')
-  await check('codice duplicato',call(cli(),'POST','editor',{dati:data,revisione:null}),409)
+  assert.equal(created.codice_cliente,'0002')
+  await check('codice non modificabile',call(cli(ma,created.id),'PUT','editor',{dati:{...data,codice_cliente:'0003'},revisione:1}),400)
   assert.equal((await db.query<{n:number}>('SELECT count(*)::integer AS n FROM agenzia.clienti')).rows[0].n,3)
   await check('parte interna del nome senza distinzione maiuscole',call(cli()+'&q=eNtE%20pr'),200).then(x=>assert.equal(x.dati[0].id,created.id))
   await check('spazi e punti interni',call(cli()+'&q=ente.%20%20pr'),200).then(x=>assert.equal(x.dati[0].id,created.id))
@@ -80,6 +84,8 @@ try{
   await check('solo attivi, esclusione chiusi',call(cli()+'&attivi=1&q=prova'),200).then(x=>assert.equal(x.dati.length,0))
   const dopo=await check('rilettura contatti',call(cli(ma,created.id)),200)
   assert.deepEqual(Reflect.get(dopo,'email_referenti'),contatti.slice(1))
+  const next=await check('progressivo automatico anche dopo disattivazione',call(cli(),'POST','editor',{dati:{...data,codice_cliente:undefined},revisione:null}),201)
+  assert.equal(next.codice_cliente,'0003')
   await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND privilegio='clienti.scrivi'",[u])
   await check('revoca scrittura immediata',call(cli(),'POST','editor',{dati:data,revisione:null}),403)
   console.log('ANAGRAFICHE: '+checks+' controlli superati')

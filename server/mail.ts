@@ -2,10 +2,11 @@ import {z} from 'zod'
 import type {WithIdentity} from './api'
 import type {BozzaSalvata} from '../src/lib/bozze'
 import {pdfBozza} from '../src/lib/pdf-bozza'
+export const fileSchema=z.object({filename:z.string().min(5).max(160).regex(/^[^/\\\r\n]+\.(pdf|xlsx|xls)$/i).refine(name=>![...name].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)),content:z.string().min(4).max(14000000)}).strict()
 const input=z.object({
  id:z.uuid(),cliente:z.uuid(),destinatario:z.email().max(254),oggetto:z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
  testo:z.string().trim().min(1).max(12000),ordine:z.object({id:z.uuid(),revisione:z.number().int().positive()}).strict().nullable(),
- allegati:z.array(z.object({filename:z.string().min(5).max(160).regex(/^[^/\\\r\n]+\.(pdf|xlsx|xls)$/i),content:z.string().min(4).max(14000000)}).strict()).max(8),
+ allegati:z.array(fileSchema).max(8),
  confermato:z.literal(true),modalita:z.enum(['simulata','reale'])
 }).strict()
 type FileData={filename:string;content:string}
@@ -24,7 +25,7 @@ export function channelFromEnv(env:NodeJS.ProcessEnv):Channel|null{
   return typeof j.id==='string'?{stato:'accettata',ricevuta:j.id}:{stato:'incerto',ricevuta:null}
  }}
 }
-function validFile(f:FileData){
+export function validFile(f:FileData){
  const b=Buffer.from(f.content,'base64'),ext=f.filename.split('.').pop()?.toLowerCase()
  if(b.toString('base64')!==f.content||b.length<8||b.length>10485760)return false
  if(ext==='pdf')return b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes('%%EOF')

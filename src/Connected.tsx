@@ -5,13 +5,12 @@ import OrderEntry from './OrderEntry'
 import Dashboard from './Dashboard'
 import {LayoutDashboard,ClipboardList,Archive,Users,Package,ShieldCheck,Building2,LogOut,ArrowRight,ChevronRight} from 'lucide-react'
 import {dateIt,money} from './lib/order-entry'
-import agendaLogo from './assets/agenda-logo.png'
+import agendaLogo from './assets/agenda-originale.webp'
 import './connected.css'
 
 function AgendaBrand() {
   return <div className="ap-logo">
-    <div className="ap-brand-mark"><img src={agendaLogo} alt="" width={51} height={77}/></div>
-    <div className="ap-brand-wordmark"><strong>AGENDA</strong><small>AgenziaPro</small></div>
+    <div className="ap-original"><div role="img" aria-label="AGENDA · Agenzia di rappresentanze" style={{maskImage:'url('+agendaLogo+')',WebkitMaskImage:'url('+agendaLogo+')'}}/></div>
   </div>
 }
 

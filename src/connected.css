@@ -89,3 +89,9 @@
   .ap-login-brand .ap-brand-wordmark strong{font-size:25px}
   .ap-login-brand .ap-brand-wordmark small{font-size:13px}
 }
+
+.ap-original{background:white;padding:0 12px;border-radius:9px}
+.ap-original>div{width:105px;height:100px;mask-size:contain;mask-repeat:no-repeat;mask-position:center;mask-mode:luminance;background:#ca3266}
+.ap-sidebar .ap-logo{justify-content:center}
+.ap-login-brand .ap-original>div{width:145px;height:132px}
+@media(max-width:850px){.ap-original>div,.ap-login-brand .ap-original>div{width:95px;height:82px}}

@@ -23,6 +23,7 @@ ogni comando disponibile da tastiera è disponibile anche come pulsante.
 | F3 | Cliente / prezzo | Ricerca per nominativo; sul prezzo consultazione dei listini (convenzione contestuale). |
 | F4 | Cliente / articolo / elenco documenti | Altri criteri cliente; scheda articolo con permessi; nuovo documento in elenco. |
 | F5 | Cliente / corpo ordine | Note e avvisi del cliente. |
+| Shift+F5 | Cliente | Storico ordini e riepilogo documenti di fatturazione per anno. |
 | F6 | Testata | Condizioni commerciali del documento. |
 | F7 | Corpo ordine | Inserisci riga nella posizione corrente. |
 | F8 | Corpo ordine | Rimuovi riga della bozza corrente, con salvaguardia da errore; mai cancella documenti storici. |
@@ -31,8 +32,8 @@ ogni comando disponibile da tastiera è disponibile anche come pulsante.
 | F11 | Corpo ordine | Ricerca nell'ordine corrente; alternativa cliccabile se riservato al browser. |
 | Shift+F4 | Cliente | Apre scheda cliente / nuova anagrafica secondo permessi. |
 | Shift+F6 | Riga vuota | Richiama altro documento da cui copiare righe (funzione futura). |
-| Shift+F7 | Articolo | Storico ordini articolo; confronto per cliente/mandante (funzione futura). |
-| Shift+F11 | Ordine | Anteprima PDF/stampa senza uscire (funzione futura). |
+| Shift+F7 | Articolo | Storico ordini dello stesso articolo o di altri articoli della famiglia, per cliente o mandante. |
+| Shift+F11 | Ordine | PDF della revisione salvata senza uscire. |
 | Ctrl+Home / Ctrl+End | Codice articolo | Prima riga / prima riga libera. |
 
 Le assegnazioni di contesto seguono Mexal per le funzioni utili al flusso;
@@ -89,7 +90,10 @@ condizioni applicate, inserimento F7, rimozione F8 con conferma, storico
 cliente-articolo Shift+F7, F9/F1 guida, F10 riepilogo e secondo F10 o pulsante
 per salvare la revisione, Esc, ricerca delle righe F11 e PDF dello snapshot
 salvato Shift+F11. Pulsanti equivalenti in caso di tasti riservati dal browser.
-La navigazione con frecce fuori dalle liste, la copia da un altro documento,
-la consultazione integrale dei listini e gli altri criteri avanzati rimangono
+F3 sulla riga selezionata apre listini annuali e condizioni registrate;
+Shift+F5 apre il riepilogo annuale del cliente. Shift+F7 permette di
+distinguere articolo/famiglia e cliente/mandante, sempre in sola lettura.
+La navigazione con frecce fuori dalle liste, la copia da un altro documento
+e gli altri criteri avanzati rimangono
 evoluzioni della specifica. Il collaudo desktop a 20 righe via tastiera è
 ancora da eseguire sul browser effettivamente utilizzato dall'operatore.

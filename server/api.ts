@@ -29,7 +29,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
-    const aree = ['/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo']
+    const aree = ['/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
     const scheda = /^\/api\/clienti\/([^/]+)$/.exec(url.pathname)
     const clienti = url.pathname === '/api/clienti' || !!scheda
@@ -80,17 +80,41 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             !/^\d{1,6}$/.test(offset)) return json({ error: 'Parametri non validi' }, 400)
         if(url.pathname==='/api/storico-articolo'){
           const cliente=url.searchParams.get('cliente')??'',articolo=url.searchParams.get('articolo')??''
-          if(!uuid.test(cliente)||!uuid.test(articolo))return json({error:'Parametri non validi'},400)
+          const ambito=url.searchParams.get('ambito')??'cliente', confronto=url.searchParams.get('confronto')??'articolo'
+          if(!uuid.test(cliente)||!uuid.test(articolo)||!['cliente','mandante'].includes(ambito)||!['articolo','famiglia'].includes(confronto))return json({error:'Parametri non validi'},400)
           const allowed=await db.query("SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AND agenzia.puo_leggere($1,$2,'articoli.leggi') AS consentito",[user.agenzia_id,mandante])
           if(!allowed.rows[0]?.consentito)return json({error:'Accesso negato'},403)
           // RLS su ordini, righe e articoli. Fallback sul codice storico solo
           // quando l'importazione non ha ancora valorizzato l'articolo_id.
-          const result=await db.query(`SELECT o.numero,o.data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo
+          const result=await db.query(`SELECT o.numero,o.data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo,
+            r.codice_snapshot,r.descrizione_snapshot,r.listino_unitario,r.sconti_sequenza,c.ragione_sociale AS cliente_nome
             FROM agenzia.ordini o JOIN agenzia.righe_ordine r ON r.ordine_id=o.id
-            JOIN agenzia.articoli a ON a.mandante_id=o.mandante_id AND a.id=$3
-            WHERE o.mandante_id=$1 AND o.cliente_mandante_id=$2 AND (r.articolo_id=a.id OR (r.articolo_id IS NULL AND r.codice_snapshot=a.codice))
-            ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit,+offset])
-          return json({dati:result.rows})
+            JOIN agenzia.articoli a ON a.agenzia_id=o.agenzia_id AND a.mandante_id=o.mandante_id AND a.id=$3
+            JOIN agenzia.articoli h ON h.agenzia_id=o.agenzia_id AND h.mandante_id=o.mandante_id
+              AND (r.articolo_id=h.id OR (r.articolo_id IS NULL AND r.codice_snapshot=h.codice))
+            LEFT JOIN agenzia.clienti_mandanti c ON c.id=o.cliente_mandante_id AND c.agenzia_id=o.agenzia_id AND c.mandante_id=o.mandante_id
+            WHERE o.mandante_id=$1 AND ($6='mandante' OR o.cliente_mandante_id=$2)
+              AND (($7='articolo' AND h.id=a.id) OR ($7='famiglia' AND nullif(btrim(a.famiglia),'') IS NOT NULL AND h.famiglia=a.famiglia AND h.id<>a.id))
+            ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto])
+          return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit})
+        }
+        if(url.pathname==='/api/listini-articolo'){
+          const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')
+          if(!uuid.test(articolo)||(cliente!==null&&!uuid.test(cliente)))return json({error:'Parametri non validi'},400)
+          const r=await db.query('SELECT agenzia.consulta_listini($1,$2,$3) AS dati',[mandante,articolo,cliente])
+          return json(r.rows[0].dati)
+        }
+        if(url.pathname==='/api/storico-cliente'){
+          const cliente=url.searchParams.get('cliente')??'',anno=url.searchParams.get('anno')??''
+          if(!uuid.test(cliente)||!/^\d{4}$/.test(anno)||+anno<2000||+anno>2100)return json({error:'Parametri non validi'},400)
+          const auth=await db.query("SELECT agenzia.puo_leggere($1,$2,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,$2,'ordini.leggi') AS ordini,agenzia.puo_leggere($1,$2,'fatture.leggi') AS fatture",[user.agenzia_id,mandante])
+          const p=auth.rows[0];if(!p?.clienti||(!p.ordini&&!p.fatture))return json({error:'Accesso negato'},403)
+          const c=await db.query('SELECT id FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND id=$2',[mandante,cliente])
+          if(!c.rows.length)return json({error:'Cliente non trovato'},404)
+          const values=[mandante,cliente,anno+'-01-01',(+anno+1)+'-01-01']
+          const ordini=p.ordini?await db.query('SELECT numero,data_ordine,stato,valuta,imponibile FROM agenzia.ordini WHERE mandante_id=$1 AND cliente_mandante_id=$2 AND data_ordine >= $3::date AND data_ordine < $4::date ORDER BY data_ordine DESC,id LIMIT 51',values):null
+          const fatture=p.fatture?await db.query('SELECT natura,valuta,verificato,count(*)::int AS documenti,sum(imponibile) AS imponibile FROM agenzia.documenti_fatturazione WHERE mandante_id=$1 AND cliente_mandante_id=$2 AND data_documento >= $3::date AND data_documento < $4::date GROUP BY natura,valuta,verificato ORDER BY valuta,natura,verificato DESC',values):null
+          return json({ordini:ordini?.rows.slice(0,50)??null,altre_ordini:(ordini?.rows.length??0)>50,fatture:fatture?.rows??null})
         }
         if(bozze){
           const allowed=await db.query("SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AS consentito",[user.agenzia_id,mandante])

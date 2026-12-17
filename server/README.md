@@ -1,4 +1,20 @@
-# Backend collaudo — fase C (anagrafiche)
+# Backend collaudo — fase D (bozze ordini)
+
+Applicare la migrazione 004 dopo 003. Solo nel database di collaudo,
+applicare anche `db/seed-bozze.sql` con listini e condizioni inventati.
+Assegnare `ordini.bozze` esplicitamente agli utenti che possono compilare
+e `ordini.sconto_manuale` solo a chi è autorizzato a sostituire gli sconti.
+Le bozze B-... sono separate dall'archivio definitivo; ogni revisione conserva
+i dati, le condizioni calcolate e l'utente. Il calcolo è effettuato nel DB
+e verificato di nuovo al salvataggio; una variazione di prezzo blocca
+il salvataggio, così come una revisione ormai superata. Prezzo unitario
+arrotondato a tre decimali, importo di riga e imponibile a due: regola
+provvisoria di collaudo da confermare sui tracciati FileMaker.
+Quantità minima sotto soglia: avviso persistito, non invio.
+Non sono abilitati invio, numeri ufficiali, IVA o importazione dati reali.
+`npm run test:bozze` verifica calcolo, permessi, revisione e separazione storico.
+
+## Fase C (anagrafiche, riferimento storico)
 
 La fase C introduce consultazione e scrittura delle schede cliente per
 mandante, consultazione degli articoli e revisione ottimistica delle schede.

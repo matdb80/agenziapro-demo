@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createAuthClient } from '@neon/auth'
 import Anagrafiche from './Anagrafiche'
+import BozzeOrdini from './BozzeOrdini'
 
 const auth = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL as string)
 type Identity = { nome:string }
-type Mandante = { id:string; nome:string; ordini:boolean; fatture:boolean;clienti:boolean;articoli:boolean;scrivi_clienti:boolean }
+type Mandante = { id:string; nome:string; ordini:boolean; fatture:boolean;clienti:boolean;articoli:boolean;scrivi_clienti:boolean;bozze:boolean;sconto_manuale:boolean }
 type Row = Record<string,unknown>
 const fmt = (v:unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : '—'
 async function get<T>(path:string,init?:RequestInit):Promise<T> {
@@ -27,7 +28,7 @@ export default function Connected() {
   const [error,setError] = useState('')
   const [mandante,setMandante] = useState('')
   const [kind,setKind] = useState<'ordini'|'fatture'>('ordini')
-  const [section,setSection]=useState<'archivi'|'clienti'|'articoli'>('archivi')
+  const [section,setSection]=useState<'archivi'|'clienti'|'articoli'|'bozze'>('archivi')
   const [navigationLocked,setNavigationLocked]=useState(false)
   const [rows,setRows] = useState<Row[]>([])
   const [lines,setLines] = useState<Row[]>([])
@@ -35,7 +36,7 @@ export default function Connected() {
   const [loaded,setLoaded] = useState(false)
   async function loadIdentity() {
     const user = await get<Identity>('/api/me')
-    const result = await get<{dati:Mandante[]}>('/api/mandanti?anagrafiche=1')
+    const result = await get<{dati:Mandante[]}>('/api/mandanti?bozze=1')
     setIdentity(user); setMandanti(result.dati)
   }
   useEffect(() => {
@@ -82,9 +83,9 @@ export default function Connected() {
       <div className="flex items-center justify-between"><span>Utente: <strong>{identity.nome}</strong></span><button disabled={busy||navigationLocked} className={button} onClick={()=>void signOut()}>Esci</button></div>
       <div className="rounded-xl bg-white p-4 shadow-sm space-y-3">
         <label className="block text-sm font-medium">Ditta mandante<select aria-label="Mandante" disabled={busy||navigationLocked} value={mandante} onChange={e=>{setMandante(e.target.value);const m=mandanti.find(x=>x.id===e.target.value);setKind(m?.ordini?'ordini':'fatture');setSection('archivi');setRows([]);setLines([]);setLoaded(false);setOffset(0)}} className="mt-1 block w-full rounded border p-2"><option value="">Seleziona mandante</option>{mandanti.map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}</select></label>
-        <nav className="flex flex-wrap gap-2">{(['archivi','clienti','articoli'] as const).map(s=><button key={s} onClick={()=>setSection(s)} disabled={busy||navigationLocked||!selected||(s==='clienti'&&!selected.clienti)||(s==='articoli'&&!selected.articoli)} className={(section===s?'bg-slate-700 text-white':'bg-slate-100')+' rounded px-4 py-2 disabled:opacity-40'}>{s==='archivi'?'Ordini e fatture':s==='clienti'?'Clienti':'Articoli'}</button>)}</nav>
+        <nav className="flex flex-wrap gap-2">{(['archivi','bozze','clienti','articoli'] as const).map(s=><button key={s} onClick={()=>setSection(s)} disabled={busy||navigationLocked||!selected||(s==='bozze'&&!selected.ordini)||(s==='clienti'&&!selected.clienti)||(s==='articoli'&&!selected.articoli)} className={(section===s?'bg-slate-700 text-white':'bg-slate-100')+' rounded px-4 py-2 disabled:opacity-40'}>{s==='archivi'?'Ordini e fatture':s==='bozze'?'Bozze ordini':s==='clienti'?'Clienti':'Articoli'}</button>)}</nav>
       </div>
-      {section!=='archivi'&&selected?<Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:<section className="space-y-3 rounded-xl bg-white p-4 shadow-sm"><h2 className="font-semibold">Consultazione archivi</h2><div className="flex flex-wrap gap-3"><select aria-label="Archivio" disabled={busy||!selected} value={kind} onChange={e=>{setKind(e.target.value as 'ordini'|'fatture');setRows([]);setLines([]);setLoaded(false);setOffset(0)}} className="rounded border p-2"><option value="ordini" disabled={!selected?.ordini}>Ordini</option><option value="fatture" disabled={!selected?.fatture}>Fatture</option></select><button disabled={busy||!selected||!selected[kind]} onClick={()=>void load()} className={button}>Consulta</button></div>
+      {section==='bozze'&&selected?<BozzeOrdini key={mandante+section} mandante={mandante} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked}/>:section!=='archivi'&&section!=='bozze'&&selected?<Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:<section className="space-y-3 rounded-xl bg-white p-4 shadow-sm"><h2 className="font-semibold">Consultazione archivi</h2><div className="flex flex-wrap gap-3"><select aria-label="Archivio" disabled={busy||!selected} value={kind} onChange={e=>{setKind(e.target.value as 'ordini'|'fatture');setRows([]);setLines([]);setLoaded(false);setOffset(0)}} className="rounded border p-2"><option value="ordini" disabled={!selected?.ordini}>Ordini</option><option value="fatture" disabled={!selected?.fatture}>Fatture</option></select><button disabled={busy||!selected||!selected[kind]} onClick={()=>void load()} className={button}>Consulta</button></div>
       {!mandanti.length&&<p>Nessun mandante abilitato.</p>}{busy&&<p>Caricamento…</p>}{loaded&&rows.length===0&&<p>Nessun documento.</p>}
       {rows.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Numero','Data','Stato/natura','Imponibile',''].map(c=><th key={c} className="p-2">{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={fmt(r.id)} className="border-t"><td className="p-2">{fmt(r.numero)}</td><td className="p-2">{fmt(r.data_ordine??r.data_documento).slice(0,10)}</td><td className="p-2">{fmt(r.stato??r.natura)}</td><td className="p-2">{fmt(r.imponibile)} {fmt(r.valuta)}</td><td>{kind==='ordini'&&<button disabled={busy} onClick={()=>void details(fmt(r.id))} className="underline">Righe</button>}</td></tr>)}</tbody></table></div>}
       {loaded&&<div className="flex gap-2"><button className={button} disabled={busy||offset===0} onClick={()=>void load(Math.max(0,offset-50))}>Precedente</button><button className={button} disabled={busy||rows.length<50} onClick={()=>void load(offset+50)}>Successiva</button></div>}

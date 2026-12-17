@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { schemaSalvaCliente, campiCliente } from '../src/lib/anagrafiche'
+import { schemaBozza, schemaSalvaBozza } from '../src/lib/bozze'
 
 export interface QueryResult {
   rows: Record<string, unknown>[]
@@ -20,8 +21,8 @@ const json = (body: unknown, status = 200) => Response.json(body, {
 
 export const hashToken = (value: string) => createHash('sha256').update(value).digest('hex')
 
-// Consultazione archivi e anagrafiche; la scrittura è limitata alle schede
-// cliente con identità verificata. Nessun invio o modifica degli ordini.
+// Consultazione archivi, anagrafiche e bozze separate. Nessun invio o modifica
+// degli ordini storici.
 export function createApi(withSession: WithSession): (request: Request) => Promise<Response>
 export function createApi<C>(withSession: WithIdentity<C>, authenticate: (header: string) => Promise<C | null>): (request: Request) => Promise<Response>
 export function createApi<C>(withSession: WithIdentity<C> | WithSession, authenticate?: (header: string) => Promise<C | null>) {
@@ -33,9 +34,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const scheda = /^\/api\/clienti\/([^/]+)$/.exec(url.pathname)
     const clienti = url.pathname === '/api/clienti' || !!scheda
     const articoli = url.pathname === '/api/articoli'
-    const write = !!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT'))
-    if (!aree.includes(url.pathname) && !righe && !scheda) return json({ error: 'Non trovato' }, 404)
-    if (request.method !== 'GET' && !write) return json({ error: 'Metodo non consentito' }, 405)
+    const bozza = /^\/api\/bozze\/([0-9a-f-]{36})$/i.exec(url.pathname)
+    const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
+    const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
+    const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
+    const write = (!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!aree.includes(url.pathname) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
       const match = token.exec(header)
@@ -47,6 +52,10 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         if (!user) return json({ error: 'Sessione non valida' }, 401)
         if (url.pathname === '/api/me') return json(user)
         if (url.pathname === '/api/mandanti') {
+          if(url.searchParams.get('bozze')==='1'){
+            const result=await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli,agenzia.puo_compilare_bozza($1,m.id) AS bozze,agenzia.puo_leggere($1,m.id,'ordini.sconto_manuale') AS sconto_manuale FROM agenzia.mandanti_correnti() m ORDER BY nome,id",[user.agenzia_id])
+            return json({dati:result.rows})
+          }
           if(url.searchParams.get('anagrafiche')==='1'){
             const result=await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli FROM agenzia.mandanti_correnti() m ORDER BY nome,id",[user.agenzia_id])
             return json({dati:result.rows})
@@ -69,6 +78,33 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const offset = url.searchParams.get('offset') ?? '0'
         if (!uuid.test(mandante) || !/^\d{1,3}$/.test(limit) || +limit < 1 || +limit > 100 ||
             !/^\d{1,6}$/.test(offset)) return json({ error: 'Parametri non validi' }, 400)
+        if(bozze){
+          const allowed=await db.query("SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AS consentito",[user.agenzia_id,mandante])
+          if(!allowed.rows[0]?.consentito)return json({error:'Accesso negato'},403)
+          if(writeBozza||calcola){
+            const auth=await db.query('SELECT agenzia.puo_compilare_bozza($1,$2) AS consentito',[user.agenzia_id,mandante])
+            if(!auth.rows[0]?.consentito)return json({error:'Compilazione non autorizzata'},403)
+            if(!(request.headers.get('content-type')??'').startsWith('application/json'))return json({error:'Formato non valido'},415)
+            const raw=await request.text();if(raw.length>16000)return json({error:'Richiesta troppo grande'},413)
+            let parsed:unknown;try{parsed=JSON.parse(raw)}catch{return json({error:'Dati non validi'},400)}
+            if(calcola){
+              const v=schemaBozza.safeParse(parsed);if(!v.success)return json({error:'Controlla cliente, data, listino, righe e quantità.'},400)
+              const r=await db.query('SELECT agenzia.calcola_bozza($1,$2::jsonb) AS calcolo',[mandante,JSON.stringify(v.data)])
+              return json(r.rows[0].calcolo)
+            }
+            const v=schemaSalvaBozza.safeParse(parsed);if(!v.success)return json({error:'Bozza non valida: controlla i campi e ricalcola.'},400)
+            const r=await db.query('SELECT agenzia.salva_bozza($1,$2,$3,$4::jsonb,$5) AS bozza',[mandante,v.data.id,v.data.revisione,JSON.stringify(v.data.dati),v.data.versione_calcolo])
+            return json(r.rows[0].bozza,v.data.revisione===0?201:200)
+          }
+          if(bozza){
+            if(!uuid.test(bozza[1]))return json({error:'Identificativo non valido'},400)
+            const r=await db.query('SELECT b.id,b.numero,b.revisione,r.dati,r.calcolo FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione WHERE b.id=$1 AND b.mandante_id=$2',[bozza[1],mandante])
+            return r.rows.length?json(r.rows[0]):json({error:'Bozza non trovata'},404)
+          }
+          if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
+          const r=await db.query('SELECT id,numero,revisione,riferimento,cliente_nome,data_ordine,imponibile FROM agenzia.bozze_ordini WHERE mandante_id=$1 ORDER BY aggiornato_il DESC,id LIMIT $2 OFFSET $3',[mandante,+limit+1,+offset])
+          return json({dati:r.rows.slice(0,+limit),altre:r.rows.length>+limit})
+        }
         if (clienti || articoli) {
           const permission = clienti ? 'clienti.leggi' : 'articoli.leggi'
           const allowed = await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito',[user.agenzia_id,mandante,permission])
@@ -113,10 +149,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
-      if(code==='23505')return json({error:'Codice cliente già presente per questo mandante.'},409)
+      if(code==='23505')return json({error:url.pathname.startsWith('/api/bozze')?'Identificativo bozza già utilizzato. Riapri la lista.':'Codice cliente già presente per questo mandante.'},409)
+      if(code==='P0003')return json({error:'Manca il prezzo di listino per almeno un articolo nell’anno selezionato.'},400)
+      if(code==='P0004')return json({error:'Condizioni commerciali incoerenti o sovrapposte: impossibile calcolare il prezzo.'},409)
+      if(code==='P0005')return json({error:'Prezzi o dati aggiornati: ricalcola prima di salvare.'},409)
       if(code==='40001')return json({error:'Scheda modificata da un altro utente. Riaprila prima di salvare.'},409)
       if(code==='42501')return json({error:'Accesso negato'},403)
-      if(code==='P0002')return json({error:'Cliente non trovato'},404)
+      if(code==='P0002')return json({error:'Scheda non trovata'},404)
       if(code==='22023')return json({error:'Dati non validi'},400)
       // Non esporre SQL, connessioni, token o dati grezzi.
       return json({ error: 'Servizio non disponibile' }, 503)

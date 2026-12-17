@@ -1,7 +1,22 @@
-# Backend collaudo — fase B
+# Backend collaudo — fase C (anagrafiche)
+
+La fase C introduce consultazione e scrittura delle schede cliente per
+mandante, consultazione degli articoli e revisione ottimistica delle schede.
+Applicare la migrazione 003 dopo 001 e 002 e dopo il seed originale, quindi
+`db/seed-anagrafiche.sql` esclusivamente nel collaudo sintetico.
+Assegnare esplicitamente i privilegi `clienti.leggi`, `clienti.scrivi`,
+`articoli.leggi` per utente e mandante. La modifica richiede lettura e
+scrittura, si limita al singolo rapporto commerciale e registra l'audit
+nella medesima transazione. Nessuna cancellazione cliente, modifica articoli,
+creazione ordini, invio o importazione FileMaker è abilitata.
+Le interrogazioni restano READ ONLY; soltanto la funzione SQL autorizzata
+per salvataggio cliente opera in transazione di scrittura.
+`npm run test:anagrafiche`: test di isolamento, revisioni, duplicati e audit.
+
+## Fase B (riferimento storico)
 
 La RC1 resta indipendente. La build con `VITE_NEON_AUTH_URL` abilita la
-schermata collegata al backend, senza CRUD, e senza i dati locali della demo.
+schermata collegata al backend, senza i dati locali della demo.
 `NEON_AUTH_BASE_URL` è l'URL gestito server, `DATABASE_URL` è la connessione
 pooled del login ristretto (TLS verify-full). Mai utilizzare il proprietario
 nel servizio Render. Build: `npm ci --include=dev && npm run build`;

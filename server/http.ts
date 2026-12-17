@@ -18,7 +18,19 @@ const server = createServer(async (req,res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname === '/health' || url.pathname.startsWith('/api/')) {
-      const response = await api(new Request(url, {method: req.method, headers: {authorization: req.headers.authorization ?? ''}}))
+      const method=req.method??'GET'
+      let body:string|undefined
+      if(method==='POST'||method==='PUT'){
+        const chunks:Buffer[]=[];let size=0
+        for await(const chunk of req){
+          const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
+          size+=buf.length
+          if(size>24000){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
+          chunks.push(buf)
+        }
+        body=Buffer.concat(chunks).toString('utf8')
+      }
+      const response = await api(new Request(url, {method, headers: {authorization: req.headers.authorization ?? '', 'content-type':req.headers['content-type']??''},body}))
       res.writeHead(response.status,Object.fromEntries(response.headers))
       res.end(await response.text())
       return

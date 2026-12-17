@@ -1,3 +1,4 @@
+import {mailApi,type Channel} from './mail'
 import { createHash } from 'node:crypto'
 import { schemaSalvaCliente, campiCliente } from '../src/lib/anagrafiche'
 import { schemaBozza, schemaSalvaBozza } from '../src/lib/bozze'
@@ -21,15 +22,15 @@ const json = (body: unknown, status = 200) => Response.json(body, {
 
 export const hashToken = (value: string) => createHash('sha256').update(value).digest('hex')
 
-// Consultazione archivi, anagrafiche e bozze separate. Nessun invio o modifica
+// Consultazione archivi, anagrafiche e bozze separate. Nessuna modifica
 // degli ordini storici.
 export function createApi(withSession: WithSession): (request: Request) => Promise<Response>
-export function createApi<C>(withSession: WithIdentity<C>, authenticate: (header: string) => Promise<C | null>): (request: Request) => Promise<Response>
-export function createApi<C>(withSession: WithIdentity<C> | WithSession, authenticate?: (header: string) => Promise<C | null>) {
+export function createApi<C>(withSession: WithIdentity<C>, authenticate: (header: string) => Promise<C | null>, mail?:Channel|null): (request: Request) => Promise<Response>
+export function createApi<C>(withSession: WithIdentity<C> | WithSession, authenticate?: (header: string) => Promise<C | null>,mail:Channel|null=null) {
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
-    const aree = ['/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
+    const aree = ['/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
     const scheda = /^\/api\/clienti\/([^/]+)$/.exec(url.pathname)
     const clienti = url.pathname === '/api/clienti' || !!scheda
@@ -38,7 +39,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    const write = (!!authenticate&&url.pathname==='/api/email'&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
     if (!aree.includes(url.pathname) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
@@ -46,6 +47,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       const match = token.exec(header)
       const identity = authenticate ? await authenticate(header) : match ? hashToken(match[1]) : null
       if (!identity) return json({ error: 'Accesso richiesto' }, 401)
+      if(url.pathname==='/api/email')return await mailApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       return await (withSession as WithIdentity<C | string>)(identity, async db => {
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
         const user = identity.rows[0]
@@ -78,6 +80,14 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const offset = url.searchParams.get('offset') ?? '0'
         if (!uuid.test(mandante) || !/^\d{1,3}$/.test(limit) || +limit < 1 || +limit > 100 ||
             !/^\d{1,6}$/.test(offset)) return json({ error: 'Parametri non validi' }, 400)
+        if(url.pathname==='/api/scaglioni'){
+          const c=url.searchParams.get('cliente')??'',a=url.searchParams.get('articolo')??''
+          if(!uuid.test(c)||!uuid.test(a))return json({error:'Seleziona cliente e articolo'},400)
+          if(!write)return json((await db.query('SELECT agenzia.leggi_scaglioni($1,$2,$3) AS dati',[mandante,c,a])).rows[0].dati)
+          const b=await request.json().catch(()=>null) as {revisione:number;fasce:unknown[]}|null
+          if(!b||!Number.isSafeInteger(b.revisione)||b.revisione<0||b.revisione>2147483646||!Array.isArray(b.fasce)||b.fasce.length>30)return json({error:'Fasce non valide'},400)
+          return json((await db.query('SELECT agenzia.salva_scaglioni($1,$2,$3,$4,$5::jsonb) AS dati',[mandante,c,a,b.revisione,JSON.stringify(b.fasce)])).rows[0].dati)
+        }
         if(url.pathname==='/api/storico-articolo'){
           const cliente=url.searchParams.get('cliente')??'',articolo=url.searchParams.get('articolo')??''
           const ambito=url.searchParams.get('ambito')??'cliente', confronto=url.searchParams.get('confronto')??'articolo'
@@ -102,6 +112,10 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')
           if(!uuid.test(articolo)||(cliente!==null&&!uuid.test(cliente)))return json({error:'Parametri non validi'},400)
           const r=await db.query('SELECT agenzia.consulta_listini($1,$2,$3) AS dati',[mandante,articolo,cliente])
+          if(cliente){
+            const tiers=await db.query('SELECT agenzia.leggi_scaglioni($1,$2,$3) AS dati',[mandante,cliente,articolo])
+            return json({...r.rows[0].dati as object,...tiers.rows[0].dati as object})
+          }
           return json(r.rows[0].dati)
         }
         if(url.pathname==='/api/storico-cliente'){
@@ -169,6 +183,19 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           }
           const q=url.searchParams.get('q')?.trim()??''
           if(q.length>100)return json({error:'Ricerca troppo lunga'},400)
+          if(articoli&&['codice','descrizione','famiglia','criterio'].some(k=>url.searchParams.has(k))){
+            const [cod,desc,fam]=['codice','descrizione','famiglia'].map(k=>url.searchParams.get(k)?.trim()??'')
+            const mode=url.searchParams.get('criterio')??'inizia'
+            if(!['inizia','contiene'].includes(mode)||[cod,desc,fam].some(s=>s.length>100))return json({error:'Filtro non valido'},400)
+            const result=await db.query(`SELECT id,codice,descrizione,famiglia FROM agenzia.articoli
+             WHERE mandante_id=$1 AND (strpos(lower(codice),lower($2))>0 OR
+              ($2 NOT LIKE '%.%' AND strpos(replace(lower(codice),'.',''),lower($2))>0))
+             AND (CASE WHEN $4='inizia' THEN strpos(lower(ltrim(descrizione)),lower($3))=1 ELSE strpos(lower(descrizione),lower($3))>0 END)
+             AND strpos(lower(coalesce(famiglia,'')),lower($5))>0
+             ORDER BY (lower(codice)=lower($2)) DESC,(replace(lower(codice),'.','')=lower($2)) DESC,
+              (strpos(lower(codice),lower($2))=1) DESC,codice,id LIMIT $6 OFFSET $7`,[mandante,cod,desc,mode,fam,+limit+1,+offset])
+            return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,limit:+limit,offset:+offset})
+          }
           const search=clienti
             ? 'SELECT id,codice_cliente,ragione_sociale,citta,attivo FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND (strpos(lower(codice_cliente),lower($2))>0 OR strpos(lower(ragione_sociale),lower($2))>0 OR strpos(lower(citta),lower($2))>0 OR $2=\'\') ORDER BY (lower(codice_cliente)=lower($2)) DESC,ragione_sociale,id LIMIT $3 OFFSET $4'
             : 'SELECT id,codice,descrizione,famiglia FROM agenzia.articoli WHERE mandante_id=$1 AND (strpos(lower(codice),lower($2))>0 OR strpos(lower(descrizione),lower($2))>0 OR strpos(lower(coalesce(famiglia,\'\')),lower($2))>0 OR $2=\'\') ORDER BY (lower(codice)=lower($2)) DESC,codice,id LIMIT $3 OFFSET $4'

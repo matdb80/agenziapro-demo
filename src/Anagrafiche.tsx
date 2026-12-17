@@ -1,3 +1,4 @@
+import {Registro} from './Email'
 import { useEffect, useState, type FormEvent } from 'react'
 import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiCliente } from './lib/anagrafiche'
 
@@ -11,6 +12,7 @@ const btn='rounded bg-slate-700 px-4 py-2 text-white disabled:opacity-40'
 const secondary='rounded border border-slate-300 px-3 py-2 disabled:opacity-40'
 export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazione}:Props){
   const [query,setQuery]=useState('')
+  const [descrizione,descrivi]=useState(''),[criterio,modo]=useState('inizia'),[famiglia,fam]=useState('')
   const [lastQuery,setLastQuery]=useState('')
   const [rows,setRows]=useState<(Summary|Articolo)[]>([])
   const [busy,setBusy]=useState(false)
@@ -33,10 +35,10 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   const endpoint='/api/'+tipo
   const url=(id='')=>endpoint+(id?'/'+encodeURIComponent(id):'')+'?mandante='+encodeURIComponent(mandante)
   const showError=(e:unknown)=>setError(e instanceof Error?e.message:'Operazione non riuscita')
-  async function search(q=query,next=0){
+  async function search(q=tipo==='clienti'?query:new URLSearchParams({codice:query,descrizione,criterio,famiglia}).toString(),next=0){
     setBusy(true);setError('');setRows([]);setLoaded(false)
     try{
-      const result=await request<{dati:(Summary|Articolo)[];altre:boolean}>(url()+'&q='+encodeURIComponent(q)+'&offset='+next)
+      const result=await request<{dati:(Summary|Articolo)[];altre:boolean}>(url()+'&'+(tipo==='clienti'?'q='+encodeURIComponent(q):q)+'&offset='+next)
       setRows(result.dati);setMore(result.altre);setOffset(next);setLastQuery(q);setLoaded(true)
     }catch(e){showError(e)}finally{setBusy(false)}
   }
@@ -60,11 +62,12 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   }
   return <section className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
-    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato. Utilizzare esclusivamente dati inventati.':'Consultazione del catalogo. Prezzi e listini annuali saranno disponibili in una fase successiva.'}</p>
+    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Puoi combinare codice, descrizione e famiglia.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
     {editing?<form onSubmit={save} className="space-y-4">
       <h3 className="font-semibold">{editing.id?'Scheda cliente':'Nuovo cliente'}</h3>
+      {editing.id&&<details className="ap-mail-entry" key={editing.id}><summary>Email inviate</summary><Registro request={request} mandante={mandante} cliente={editing.id}/></details>}
       <fieldset disabled={busy||!scrivi} className="grid gap-3 sm:grid-cols-2">
         {campiCliente.map(([key,label,max])=><label key={key} className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
           {label}{(key==='codice_cliente'||key==='ragione_sociale')?' *':''}
@@ -75,7 +78,12 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       <div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
     </form>:<>
       <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void search()}}>
-        <label className="min-w-[180px] flex-1 text-sm">Cerca {tipo==='clienti'?'codice, ragione sociale o città':'codice, descrizione o famiglia'}<input value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} disabled={busy} className="mt-1 w-full rounded border p-2"/></label>
+        <label className="min-w-[180px] flex-1 text-sm">{tipo==='clienti'?'Cerca codice, ragione sociale o città':'Codice articolo'}<input value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} disabled={busy} className="mt-1 w-full rounded border p-2"/></label>
+        {tipo==='articoli'&&<>
+          <label className="ap-label">Criterio descrizione<select disabled={busy} value={criterio} onChange={e=>modo(e.target.value)}><option value="inizia">Inizia con</option><option value="contiene">Contiene</option></select></label>
+          <label className="ap-label flex-1 min-w-[170px]">Descrizione prodotto<input disabled={busy} maxLength={100} value={descrizione} onChange={e=>descrivi(e.target.value)}/></label>
+          <label className="ap-label">Famiglia<input disabled={busy} maxLength={100} value={famiglia} onChange={e=>fam(e.target.value)}/></label>
+        </>}
         <button disabled={busy} className={btn}>Cerca</button>
         {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}
       </form>

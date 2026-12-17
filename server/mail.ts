@@ -1,0 +1,88 @@
+import {z} from 'zod'
+import type {WithIdentity} from './api'
+import type {BozzaSalvata} from '../src/lib/bozze'
+import {pdfBozza} from '../src/lib/pdf-bozza'
+const input=z.object({
+ id:z.uuid(),cliente:z.uuid(),destinatario:z.email().max(254),oggetto:z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
+ testo:z.string().trim().min(1).max(12000),ordine:z.object({id:z.uuid(),revisione:z.number().int().positive()}).strict().nullable(),
+ allegati:z.array(z.object({filename:z.string().min(5).max(160).regex(/^[^/\\\r\n]+\.(pdf|xlsx|xls)$/i),content:z.string().min(4).max(14000000)}).strict()).max(8),
+ confermato:z.literal(true),modalita:z.enum(['simulata','reale'])
+}).strict()
+type FileData={filename:string;content:string}
+type Message={to:string;subject:string;text:string;attachments:FileData[]}
+type Receipt={stato:'accettata'|'errore'|'incerto';ricevuta:string|null}
+export type Channel={from:string;agency:string;mandante:string;send:(id:string,m:Message)=>Promise<Receipt>}
+export function channelFromEnv(env:NodeJS.ProcessEnv):Channel|null{
+ const {AP_EMAIL_MODE:mode,AP_EMAIL_FROM:from,AP_EMAIL_RESEND_KEY:key,AP_EMAIL_AGENCY:agency,AP_EMAIL_MANDANTE:mandante}=env
+ if(mode!=='reale'||!key||!from||!z.email().safeParse(from).success||!agency||!mandante)return null
+ return {from,agency,mandante,async send(id,m){
+  const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+   headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','Idempotency-Key':id},
+   body:JSON.stringify({from,...m})})
+  if(!res.ok)return {stato:res.status>=500||res.status===408?'incerto':'errore',ricevuta:null}
+  const j=await res.json() as {id?:unknown}
+  return typeof j.id==='string'?{stato:'accettata',ricevuta:j.id}:{stato:'incerto',ricevuta:null}
+ }}
+}
+function validFile(f:FileData){
+ const b=Buffer.from(f.content,'base64'),ext=f.filename.split('.').pop()?.toLowerCase()
+ if(b.toString('base64')!==f.content||b.length<8||b.length>10485760)return false
+ if(ext==='pdf')return b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes('%%EOF')
+ if(ext==='xls')return b.subarray(0,8).toString('hex')==='d0cf11e0a1b11ae1'&&(b.includes(Buffer.from('Workbook','utf16le'))||b.includes(Buffer.from('Book','utf16le')))
+ return ext==='xlsx'&&b.readUInt32LE(0)===0x04034b50&&b.includes('xl/workbook.xml')&&b.includes('[Content_Types].xml')&&!b.includes('vbaProject.bin')
+}
+const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
+const fail=(error:string,status=400)=>json({error},status)
+export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIdentity<C>,transport:Channel|null){
+ const m=url.searchParams.get('mandante'),client=url.searchParams.get('cliente'),offset=Number(url.searchParams.get('offset')??0)
+ if(!z.uuid().safeParse(m).success||(client!==null&&!z.uuid().safeParse(client).success)||!Number.isInteger(offset)||offset<0||offset>999999)return fail('Parametri non validi')
+ const posting=req.method==='POST'
+ if(posting&&!req.headers.get('content-type')?.startsWith('application/json'))return fail('Formato non valido',415)
+ const parsed=posting?input.safeParse(await req.json().catch(()=>null)):null
+ if(parsed&&!parsed.success)return fail('Verifica indirizzo, oggetto, messaggio e allegati.')
+ const b=parsed?.data
+ if(b&&(b.ordine?b.allegati.length!==0:!b.allegati.length||b.allegati.reduce((n,f)=>n+Buffer.byteLength(f.content,'base64'),0)>10485760||!b.allegati.every(validFile)))return fail('Allega PDF, XLS o XLSX validi, massimo 8 file e 10 MB in totale.')
+ const ready=await session(identity,async db=>{
+  const user=(await db.query(`SELECT i.*,d.nome AS mandante,agenzia.puo_leggere(i.agenzia_id,d.id,'clienti.scrivi') AS scrivi,
+   agenzia.puo_compilare_bozza(i.agenzia_id,d.id) AS bozze FROM agenzia.identita_corrente() i,agenzia.mandanti_correnti() d
+   WHERE d.id=$1 AND agenzia.puo_leggere(i.agenzia_id,d.id,'clienti.leggi')`,[m])).rows[0]
+  if(!user)return fail('Accesso negato',403)
+  const channel=transport&&transport.agency===user.agenzia_id&&transport.mandante===m?transport:null
+  const modalita=channel?'reale':'simulata',mittente=channel?.from??'Collaudo'
+  if(!b){
+   const rows=(await db.query(`SELECT id,cliente_nome,istante,operatore,mittente,destinatario,oggetto,testo,allegati,numero,revisione,stato FROM agenzia.invio_email
+    WHERE mandante_id=$1 AND ($2::uuid IS NULL OR cliente_id=$2) ORDER BY istante DESC,id LIMIT 26 OFFSET $3`,[m,client,offset])).rows
+   return json({modalita,mittente,dati:rows.slice(0,25),altre:rows.length>25})
+  }
+  if(modalita!==b.modalita)return fail('Modalità cambiata. Riapri la schermata.',409)
+  if(!(b.ordine?user.bozze:user.scrivi))return fail('Accesso negato',403)
+  const cliente=(await db.query('SELECT ragione_sociale FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND id=$2 AND attivo',[m,b.cliente])).rows[0]
+  if(!cliente)return fail('Cliente non disponibile',404)
+  let numero=null
+  const files=b.allegati
+  if(b.ordine){
+   const order=(await db.query(`SELECT o.id,o.numero,o.revisione,r.dati,r.calcolo FROM agenzia.bozze_ordini o JOIN agenzia.revisioni_bozza r ON r.bozza_id=o.id AND r.revisione=o.revisione
+    WHERE o.id=$1 AND o.mandante_id=$2 AND o.revisione=$3 AND (r.dati->>'cliente_id')::uuid=$4`,[b.ordine.id,m,b.ordine.revisione,b.cliente])).rows[0] as unknown as BozzaSalvata
+   if(!order||!order.calcolo.minime_rispettate)return fail('Revisione non corrente, cliente diverso o quantità minima non rispettata.',409)
+   numero=order.numero
+   const pdf=pdfBozza(order,String(user.mandante),true)
+   files.push({filename:'Conferma-B-'+numero+'-rev-'+order.revisione+'.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')})
+  }
+  const state=channel?'in_corso':'simulata'
+  const result=await db.query(`INSERT INTO agenzia.invio_email(id,agenzia_id,mandante_id,cliente_id,utente_id,operatore,cliente_nome,mittente,destinatario,oggetto,testo,allegati,bozza_id,revisione,numero,stato)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16) ON CONFLICT(id) DO NOTHING RETURNING id`,
+   [b.id,user.agenzia_id,m,b.cliente,user.utente_id,user.nome,cliente.ragione_sociale,mittente,b.destinatario,b.oggetto,b.testo,JSON.stringify(files.map(f=>({nome:f.filename,byte:Buffer.byteLength(f.content,'base64')}))),b.ordine?.id??null,b.ordine?.revisione??null,numero,state])
+  if(!result.rows.length)return fail('Richiesta già registrata. Controlla il registro prima di riprovare.',409)
+  if(!channel)return json({stato:state},201)
+  return {id:b.id,channel,message:{to:b.destinatario,subject:b.oggetto,text:b.testo,attachments:files}}
+ },posting)
+ if(ready instanceof Response)return ready
+ // Il registro è già persistito: nessuna transazione aperta durante la chiamata esterna.
+ let receipt:Receipt
+ try{receipt=await ready.channel.send(ready.id,ready.message)}catch{receipt={stato:'incerto',ricevuta:null}}
+ try{
+  const result=await session(identity,db=>db.query('UPDATE agenzia.invio_email SET stato=$2,ricevuta=$3 WHERE id=$1 AND stato=\'in_corso\' RETURNING id',[ready.id,receipt.stato,receipt.ricevuta]),true)
+  if(!result.rows.length)return json({stato:'incerto'})
+ }catch{return json({stato:'incerto'})}
+ return json({stato:receipt.stato},201)
+}

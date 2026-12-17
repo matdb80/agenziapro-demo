@@ -90,8 +90,30 @@
   .ap-login-brand .ap-brand-wordmark small{font-size:13px}
 }
 
-.ap-original{background:white;padding:0 12px;border-radius:9px}
-.ap-original>div{width:105px;height:100px;mask-size:contain;mask-repeat:no-repeat;mask-position:center;mask-mode:luminance;background:#ca3266}
+.ap-original{background:white;padding:0 12px;border-radius:9px;filter:contrast(1.5)}
+.ap-original>div{width:105px;height:100px;mask-size:contain;mask-repeat:no-repeat;mask-position:center;mask-mode:luminance;background:#ac0041}
 .ap-sidebar .ap-logo{justify-content:center}
 .ap-login-brand .ap-original>div{width:145px;height:132px}
 @media(max-width:850px){.ap-original>div,.ap-login-brand .ap-original>div{width:95px;height:82px}}
+
+.ap-finder{display:grid;grid-template-columns:1fr auto 1.6fr;gap:12px;flex:1 1 100%;min-width:0}
+.ap-finder .ap-lookup{min-width:0;width:100%}
+.ap-finder .ap-results{min-width:100%}
+.ap-label select,.ap-work input:not([type=checkbox]),.ap-work textarea{border:1px solid #c8d6df;background:white;border-radius:7px;min-height:40px;padding:8px 10px;font-size:14px;color:#172e51;max-width:100%}
+.ap-work{padding:18px;display:grid;gap:16px;min-width:0}
+.ap-work .ap-panel{overflow:visible}
+.ap-tiers{display:grid;grid-template-columns:1fr 1.45fr 1fr auto;align-items:end;gap:10px}
+.ap-sidebar{overflow-y:auto}
+@media(max-width:850px){.ap-finder,.ap-tiers{grid-template-columns:1fr}.ap-tiers{border-bottom:1px solid #ddd;padding-bottom:12px}}
+
+.ap-mail-entry{padding:12px;border:1px solid #d5e0e5;border-radius:8px;font-size:14px;overflow-wrap:anywhere}
+.ap-mail-entry summary{cursor:pointer;color:#143b4f}
+.ap-mail-entry[open] summary,.ap-mail-entry p{margin-bottom:10px}
+.ap-sidebar nav button span{white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.35}
+.ap-sidebar nav button svg{flex-shrink:0}
+.ap-work fieldset{min-width:0}
+.ap-work fieldset:disabled input,.ap-work fieldset:disabled textarea{opacity:1;color:#172e51;background:#f3f6fa}
+
+.ap-sidebar nav button span{max-width:185px}
+.ap-work .ap-finder{grid-template-columns:minmax(0,1fr) auto minmax(0,1.6fr)}
+@media(max-width:850px){.ap-work .ap-finder{grid-template-columns:1fr}}

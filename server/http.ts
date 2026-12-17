@@ -1,3 +1,4 @@
+import {channelFromEnv} from './mail'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { resolve, extname, sep } from 'node:path'
@@ -7,7 +8,7 @@ import { connectPostgres } from './postgres'
 
 if (!process.env.VITE_NEON_AUTH_URL || process.env.VITE_NEON_AUTH_URL !== process.env.NEON_AUTH_BASE_URL) throw new Error('Configurazione collaudo non coerente')
 const db = connectPostgres(process.env.DATABASE_URL ?? '')
-const api = createApi(db.withIdentity, createAuthenticator(process.env.NEON_AUTH_BASE_URL ?? ''))
+const api = createApi(db.withIdentity, createAuthenticator(process.env.NEON_AUTH_BASE_URL ?? ''),channelFromEnv(process.env))
 const root = resolve('dist')
 const types: Record<string,string> = { '.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2' }
 const server = createServer(async (req,res) => {
@@ -25,7 +26,7 @@ const server = createServer(async (req,res) => {
         for await(const chunk of req){
           const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
           size+=buf.length
-          if(size>24000){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
+          if(size>(url.pathname==='/api/email'&&method==='POST'&&req.headers.authorization?14100000:24000)){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
           chunks.push(buf)
         }
         body=Buffer.concat(chunks).toString('utf8')

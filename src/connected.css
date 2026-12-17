@@ -19,3 +19,73 @@
 .ap-consult-filters{display:flex;flex-wrap:wrap;gap:12px;padding:12px;background:#f3f6fa;border-radius:8px}
 .ap-consult-filters fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .ap-consult-filters legend{font-size:12px;font-weight:650;color:#50627b;margin-bottom:5px}
+
+/* AGENDA — palette from the supplied agency mark.
+   Keep red for destructive actions and green for positive states;
+   the agency blue remains the consistent operational accent. */
+.ap-shell,.ap-login,.ap-dialog{
+  --agenda-blue:#195d83;
+  --agenda-blue-dark:#124966;
+  --agenda-red:#a92d3e;
+  --agenda-green:#21754d;
+  --agenda-pale:#eaf3f7;
+  --agenda-focus:#277ca1;
+  --ap-blue:var(--agenda-blue);
+  --ap-navy:#173b4c;
+  --ap-ink:#19313d;
+  --ap-border:#dce5e8;
+  --ap-bg:#f3f6f7;
+  --ap-muted:#5c707b;
+}
+.ap-logo{gap:10px;letter-spacing:0;white-space:nowrap;min-width:0}
+.ap-brand-mark{display:grid;place-items:center;flex:0 0 auto;width:42px;height:53px;padding:4px;background:#fff;border-radius:8px;box-shadow:0 2px 6px #0e2e4033}
+.ap-brand-mark img{display:block;width:auto;height:100%;max-width:100%;object-fit:contain}
+.ap-brand-wordmark{display:flex;flex-direction:column;justify-content:center;line-height:1.15;min-width:0}
+.ap-brand-wordmark strong{font-size:21px;font-weight:780;letter-spacing:1.25px}
+.ap-brand-wordmark small{font-size:11px;font-weight:500;letter-spacing:.5px;color:#d9e7ed;margin-top:3px}
+.ap-login-brand{background:linear-gradient(145deg,#173b4c 0%,#195d83 100%);border-top:5px solid var(--agenda-red);position:relative}
+.ap-login-brand:after{content:"";position:absolute;bottom:0;left:0;right:0;height:5px;background:var(--agenda-green)}
+.ap-login-brand .ap-brand-mark{width:72px;height:88px;padding:7px;border-radius:10px}
+.ap-login-brand .ap-brand-wordmark strong{font-size:32px;letter-spacing:2px}
+.ap-login-brand .ap-brand-wordmark small{font-size:15px;letter-spacing:.6px}
+.ap-login-brand p,.ap-login-brand .ap-login-foot{color:#d9e8ef}
+.ap-login{background:var(--ap-bg)}
+.ap-sidebar nav button{color:#e0e9ed}
+.ap-sidebar nav button.active{background:#236584;box-shadow:inset 3px 0 #d26070;color:white}
+.ap-sidebar nav button:hover:not(:disabled){background:#24556b}
+.ap-sidebar nav button.active:hover:not(:disabled){background:#236584}
+.ap-nav-heading,.ap-sidebar-bottom small{color:#b4cad3}
+.ap-primary{background:var(--agenda-blue);border-color:var(--agenda-blue)}
+.ap-primary:hover:not(:disabled){background:var(--agenda-blue-dark);border-color:var(--agenda-blue-dark)}
+.ap-danger{background:var(--agenda-red)}
+.ap-secondary{color:var(--agenda-blue-dark);border-color:#cfdee5}
+.ap-secondary:hover:not(:disabled){background:var(--agenda-pale);border-color:#a1bccb}
+.ap-text-btn,.ap-back,.ap-context>svg,.ap-panel-title svg,.ap-line-name strong,.ap-grand strong,.ap-review-total,.ap-hero-btn{color:var(--agenda-blue)}
+.ap-avatar,.ap-tag,.ap-panel-title>span:first-child,.ap-review{background:var(--agenda-pale);color:var(--agenda-blue-dark)}
+.ap-tag-green{background:#e5f4eb;color:#1c6946}
+.ap-dot{background:var(--agenda-green)}
+.ap-status,.ap-selected-client{color:var(--agenda-green)}
+.ap-hero{background:linear-gradient(115deg,#173b4c,#195d83);border-bottom:4px solid var(--agenda-green)}
+.ap-hero .ap-eyebrow,.ap-hero p{color:#dfedf2}
+.ap-hero-art span{color:var(--agenda-green);background:#e5f4eb}
+.ap-kpi>div{color:var(--agenda-blue)}
+.ap-kpi:hover{border-color:#8eafbe}
+.ap-eyebrow,.ap-icon-btn{color:#4a6b7b}
+.ap-icon-btn:hover:not(:disabled),.ap-result.active,.ap-result:hover,.ap-lines .ap-active-row{background:var(--agenda-pale)}
+.ap-lines .ap-active-row td:first-child{box-shadow:inset 3px 0 var(--agenda-blue)}
+.ap-table th,.ap-legacy table thead,.ap-consult-filters{background:#eef3f5}
+.ap-table tbody tr:hover{background:#f3f8fa}
+.ap-add-line{background:#f7fafb}
+.ap-shell :focus-visible,.ap-login :focus-visible,.ap-dialog :focus-visible{outline-color:var(--agenda-focus)}
+.ap-shell input:focus,.ap-login input:focus,.ap-dialog input:focus,.ap-input-group:focus-within{border-color:var(--agenda-focus);box-shadow:0 0 0 3px #dcecf2}
+.ap-input-group input:focus{box-shadow:none}
+.ap-legacy .bg-slate-700{background:var(--agenda-blue)}
+@media(max-width:1100px){
+  .ap-brand-wordmark strong{font-size:18px}
+}
+@media(max-width:760px){
+  .ap-sidebar .ap-brand-mark{width:32px;height:39px;padding:3px}
+  .ap-login-brand .ap-brand-mark{width:51px;height:65px;padding:5px}
+  .ap-login-brand .ap-brand-wordmark strong{font-size:25px}
+  .ap-login-brand .ap-brand-wordmark small{font-size:13px}
+}

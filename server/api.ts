@@ -14,6 +14,12 @@ export interface ScopedQuery {
 export type WithSession = <T>(hash: string, fn: (db: ScopedQuery) => Promise<T>) => Promise<T>
 export type WithIdentity<C> = <T>(identity: C, fn: (db: ScopedQuery) => Promise<T>, write?:boolean) => Promise<T>
 
+// Solo colonne interne. La stringa dell'utente resta il parametro $2, anche per % e _.
+function containsName(column:'ragione_sociale'|'cliente_nome'){
+  const compact=(field:string)=>`regexp_replace(translate(lower(${field}), 'àáèéìíòóùúÀÁÈÉÌÍÒÓÙÚ', 'aaeeiioouuaaeeiioouu'), '[[:space:].,‘’''/_-]+', '', 'g')`
+  return `(strpos(lower(${column}),lower($2))>0 OR
+    strpos(${compact(column)},nullif(${compact('$2')},''))>0)`
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const token = /^Bearer ([0-9a-f]{64})$/
 const json = (body: unknown, status = 200) => Response.json(body, {
@@ -137,7 +143,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             const auth=await db.query('SELECT agenzia.puo_compilare_bozza($1,$2) AS consentito',[user.agenzia_id,mandante])
             if(!auth.rows[0]?.consentito)return json({error:'Compilazione non autorizzata'},403)
             if(!(request.headers.get('content-type')??'').startsWith('application/json'))return json({error:'Formato non valido'},415)
-            const raw=await request.text();if(raw.length>16000)return json({error:'Richiesta troppo grande'},413)
+            const raw=await request.text();if(raw.length>22000)return json({error:'Richiesta troppo grande'},413)
             let parsed:unknown;try{parsed=JSON.parse(raw)}catch{return json({error:'Dati non validi'},400)}
             if(calcola){
               const v=schemaBozza.safeParse(parsed);if(!v.success)return json({error:'Controlla cliente, data, listino, righe e quantità.'},400)
@@ -154,7 +160,12 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             return r.rows.length?json(r.rows[0]):json({error:'Bozza non trovata'},404)
           }
           if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
-          const r=await db.query('SELECT id,numero,revisione,riferimento,cliente_nome,data_ordine,imponibile FROM agenzia.bozze_ordini WHERE mandante_id=$1 ORDER BY aggiornato_il DESC,id LIMIT $2 OFFSET $3',[mandante,+limit+1,+offset])
+          const term=url.searchParams.get('q')?.trim()??''
+          if(term.length>100)return json({error:'Ricerca troppo lunga'},400)
+          const r=await db.query(`SELECT id,numero,revisione,riferimento,cliente_nome,data_ordine,imponibile
+            FROM agenzia.bozze_ordini WHERE mandante_id=$1 AND ($2='' OR ${containsName('cliente_nome')}
+            OR strpos(lower(riferimento),lower($2))>0 OR strpos('b-'||numero,lower($2))>0)
+            ORDER BY aggiornato_il DESC,id LIMIT $3 OFFSET $4`,[mandante,term,+limit+1,+offset])
           return json({dati:r.rows.slice(0,+limit),altre:r.rows.length>+limit})
         }
         if (clienti || articoli) {
@@ -162,7 +173,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const allowed = await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito',[user.agenzia_id,mandante,permission])
           if (!allowed.rows[0]?.consentito) return json({error:'Accesso negato'},403)
           if(scheda && !uuid.test(scheda[1])) return json({error:'Identificativo non valido'},400)
-          const columns = 'id,revisione,attivo,'+campiCliente.map(([key])=>key).join(',')
+          const columns = 'id,revisione,attivo,email_referenti,'+campiCliente.map(([key])=>key).join(',')
           if(write) {
             const allowed=await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito',[user.agenzia_id,mandante,'clienti.scrivi'])
             if(!allowed.rows[0]?.consentito)return json({error:'Modifica non autorizzata'},403)
@@ -197,9 +208,12 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,limit:+limit,offset:+offset})
           }
           const search=clienti
-            ? 'SELECT id,codice_cliente,ragione_sociale,citta,attivo FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND (strpos(lower(codice_cliente),lower($2))>0 OR strpos(lower(ragione_sociale),lower($2))>0 OR strpos(lower(citta),lower($2))>0 OR $2=\'\') ORDER BY (lower(codice_cliente)=lower($2)) DESC,ragione_sociale,id LIMIT $3 OFFSET $4'
+            ? `SELECT id,codice_cliente,ragione_sociale,citta,attivo FROM agenzia.clienti_mandanti
+               WHERE mandante_id=$1 AND (NOT $5::boolean OR attivo)
+               AND ($2='' OR strpos(lower(codice_cliente),lower($2))>0 OR ${containsName('ragione_sociale')} OR strpos(lower(citta),lower($2))>0)
+               ORDER BY (lower(codice_cliente)=lower($2)) DESC,${containsName('ragione_sociale')} DESC,ragione_sociale,id LIMIT $3 OFFSET $4`
             : 'SELECT id,codice,descrizione,famiglia FROM agenzia.articoli WHERE mandante_id=$1 AND (strpos(lower(codice),lower($2))>0 OR strpos(lower(descrizione),lower($2))>0 OR strpos(lower(coalesce(famiglia,\'\')),lower($2))>0 OR $2=\'\') ORDER BY (lower(codice)=lower($2)) DESC,codice,id LIMIT $3 OFFSET $4'
-          const result=await db.query(search,[mandante,q,+limit+1,+offset])
+          const result=await db.query(search,[mandante,q,+limit+1,+offset,...(clienti?[url.searchParams.get('attivi')==='1']:[])])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,limit:+limit,offset:+offset})
         }
         const ordini = url.pathname === '/api/ordini'

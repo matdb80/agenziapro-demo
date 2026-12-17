@@ -5,9 +5,10 @@ type Articolo={id:string;codice:string;descrizione:string;famiglia:string|null}
 export default function ArticleLookup({request,mandante,select,disabled,inputRef,label}:Props){
  const code=useRef<HTMLInputElement>(null),desc=useRef<HTMLInputElement>(null)
  const [mode,setMode]=useState('inizia')
- const search=(field:string)=>async (s:string)=>{
-  const path='/api/articoli?'+new URLSearchParams({mandante,[field]:s,criterio:mode})
-  return (await request<{dati:Articolo[]}>(path)).dati.map(a=>({id:a.id,code:a.codice,name:a.descrizione,detail:a.famiglia??undefined}))
+ const search=(field:string)=>async (s:string,offset:number)=>{
+  const path='/api/articoli?'+new URLSearchParams({mandante,offset:String(offset),[field]:s,criterio:mode})
+  const page=await request<{dati:Articolo[];altre:boolean}>(path)
+  return {items:page.dati.map(a=>({id:a.id,code:a.codice,name:a.descrizione,detail:a.famiglia??undefined})),more:page.altre}
  }
  return <div className="ap-finder">
   <OrderLookup label={label??'Codice articolo'} placeholder="Codice anche parziale" inputRef={inputRef??code} disabled={disabled} search={search('codice')} select={select}/>

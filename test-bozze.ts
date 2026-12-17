@@ -141,6 +141,12 @@ try{
  assert.deepEqual(open.dati,data());assert.equal(open.calcolo.imponibile,1470)
  await check('lettore puo consultare',call(url('/'+saved.id),'GET','reader'),200)
  await check('altra agenzia non vede la bozza',call(url('/'+saved.id,mb),'GET','other'),404)
+ const fragment=saved.calcolo.cliente.nome.slice(1,-1).toUpperCase()
+ assert.ok(fragment.length>0)
+ const found=await check<{dati:{id:string}[]}>('bozze: frammento interno del cliente',call(url()+'&q='+encodeURIComponent(fragment)),200)
+ assert.equal(found.dati[0].id,saved.id)
+ const missing=await check<{dati:unknown[]}>('bozze: nessuna corrispondenza',call(url()+'&q=assente-xyz-999999'),200)
+ assert.equal(missing.dati.length,0)
  const list=await check<{dati:unknown[]}>('lista isolata',call(url()),200);assert.equal(list.dati.length,1)
  const second={...body,revisione:1,dati:data('4'),versione_calcolo:below.versione_calcolo}
  await check('nuova revisione',save(second),200)

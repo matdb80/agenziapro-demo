@@ -11,7 +11,7 @@ const u=id(71),reader=id(72),other=id(73)
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
-  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
   await db.query("INSERT INTO agenzia.mandanti(id,agenzia_id,codice,nome) VALUES ($1,$2,'TEST-C','Mandante C')",[mc,a])
   await db.query("INSERT INTO agenzia.clienti_mandanti(agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES ($1,$2,$3,'0001','Condiviso C')",[a,mc,ca])
   await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other')",[u,a,reader,other,b])
@@ -25,7 +25,8 @@ try{
   const api=createApi(withIdentity,async h=>h.startsWith('Bearer ')?h.slice(7):null)
   const call=(path:string,method='GET',user='editor',body?:unknown)=>api(new Request('https://test.invalid'+path,{method,headers:{authorization:user?'Bearer '+user:'','content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}))
   const cli=(mandante=ma,client='')=>'/api/clienti'+(client?'/'+client:'')+'?mandante='+mandante
-  const data={...vuotoCliente(),codice_cliente:'0002',ragione_sociale:'Cliente prova',email:'test@example.invalid',citta:'Belluno'}
+  const contatti=[{nome:'Acquisti',email:'ordini@example.org'},{nome:'',email:'info@example.org'}]
+  const data={...vuotoCliente(),email_referenti:contatti,codice_cliente:'0002',ragione_sociale:'Cliente prova',email:'test@example.invalid',citta:'Belluno'}
   async function check(label:string,response:Promise<Response>,status:number){
     const r=await response;const json=await r.json() as {id:string;revisione:number;codice_cliente:string;attivo:boolean;dati:Record<string,unknown>[]};assert.equal(r.status,status,label+': '+JSON.stringify(json));ok(label);return json
   }
@@ -41,16 +42,23 @@ try{
   await check('codice obbligatorio',call(cli(),'POST','editor',{dati:{...data,codice_cliente:' '},revisione:null}),400)
   await check('email malformata',call(cli(),'POST','editor',{dati:{...data,email:'x'},revisione:null}),400)
   await check('campi fuori schema',call(cli(),'POST','editor',{dati:{...data,agenzia_id:b},revisione:null}),400)
+  for(const email of ['non-valida','TEST@example.invalid','ORDINI@example.org']){
+    await check('referente errato o doppio '+email,call(cli(),'POST','editor',{dati:{...data,email_referenti:[...contatti,{nome:'',email}]},revisione:null}),400)
+  }
   const created=await check('nuovo cliente',call(cli(),'POST','editor',{dati:data,revisione:null}),201)
   const saved=await check('lettura dopo salvataggio',call(cli(ma,created.id)),200)
+  assert.deepEqual(Reflect.get(saved,'email_referenti'),contatti)
+  assert.equal(Reflect.get(saved,'email'),data.email)
   assert.equal(saved.revisione,1);assert.equal(saved.codice_cliente,'0002')
   await check('codice duplicato',call(cli(),'POST','editor',{dati:data,revisione:null}),409)
   assert.equal((await db.query<{n:number}>('SELECT count(*)::integer AS n FROM agenzia.clienti')).rows[0].n,3)
+  await check('parte interna del nome senza distinzione maiuscole',call(cli()+'&q=eNtE%20pr'),200).then(x=>assert.equal(x.dati[0].id,created.id))
+  await check('spazi e punti interni',call(cli()+'&q=ente.%20%20pr'),200).then(x=>assert.equal(x.dati[0].id,created.id))
   await check('ricerca città',call(cli()+'&q=belluno'),200).then(x=>assert.equal(x.dati.length,1))
   await check('ricerca letterale percentuale',call(cli()+'&q=%25'),200).then(x=>assert.equal(x.dati.length,0))
   await check('modifica di lettore bloccata',call(cli(ma,created.id),'PUT','reader',{dati:data,revisione:1}),403)
   await check('modifica ID estraneo bloccata',call(cli(ma,cmb),'PUT','editor',{dati:data,revisione:1}),404)
-  await check('modifica concorrente: primo salvataggio',call(cli(ma,created.id),'PUT','editor',{dati:{...data,attivo:false},revisione:1}),200)
+  await check('modifica concorrente: primo salvataggio',call(cli(ma,created.id),'PUT','editor',{dati:{...data,email_referenti:undefined,attivo:false},revisione:1}),200)
   await check('modifica concorrente: revisione obsoleta',call(cli(ma,created.id),'PUT','editor',{dati:data,revisione:1}),409)
   const updated=await check('revisione e stato persistiti',call(cli(ma,created.id)),200)
   assert.equal(updated.revisione,2);assert.equal(updated.attivo,false)
@@ -66,6 +74,12 @@ try{
   await assert.rejects(withIdentity('editor',tx=>tx.query("UPDATE agenzia.clienti_mandanti SET note='bypass'")),e=>(e as {code:string}).code==='42501');ok('nessuna scrittura diretta dal ruolo runtime')
   await assert.rejects(withIdentity('reader',tx=>tx.query('SELECT agenzia.salva_cliente($1,NULL,NULL,$2::jsonb)',[ma,JSON.stringify(data)])),e=>(e as {code:string}).code==='42501');ok('funzione SQL rifiuta lettore')
   await assert.rejects(withIdentity('editor',tx=>tx.query('SELECT * FROM agenzia.audit')),e=>(e as {code:string}).code==='42501');ok('audit non esposto al ruolo runtime')
+  assert.deepEqual(Reflect.get(updated,'email_referenti'),contatti)
+  await check('rimozione referente',call(cli(ma,created.id),'PUT','editor',{dati:{...data,attivo:false,email_referenti:contatti.slice(1)},revisione:2}),200)
+  await check('solo attivi prima del limite',call(cli()+'&attivi=1&limit=1'),200).then(x=>assert.equal(x.dati[0].id,cma))
+  await check('solo attivi, esclusione chiusi',call(cli()+'&attivi=1&q=prova'),200).then(x=>assert.equal(x.dati.length,0))
+  const dopo=await check('rilettura contatti',call(cli(ma,created.id)),200)
+  assert.deepEqual(Reflect.get(dopo,'email_referenti'),contatti.slice(1))
   await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND privilegio='clienti.scrivi'",[u])
   await check('revoca scrittura immediata',call(cli(),'POST','editor',{dati:data,revisione:null}),403)
   console.log('ANAGRAFICHE: '+checks+' controlli superati')

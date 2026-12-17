@@ -1,3 +1,4 @@
+import {cercaClienti} from './lib/ricerca'
 import {useEffect,useRef,useState} from 'react'
 import OrderLookup,{type LookupItem} from './components/OrderLookup'
 import ArticleLookup from './components/ArticleLookup'
@@ -15,7 +16,7 @@ export default function Particolarita(props:Props){
  return <section className="space-y-4">
   <div className="ap-page-heading"><div><h1>Particolarità prezzo e sconto</h1><p>Seleziona un cliente e un articolo del mandante attivo.</p></div></div>
   <div className="ap-panel ap-work">
-  <OrderLookup label="Cliente" placeholder="Codice o ragione sociale" selected={client&&client.code+' · '+client.name} inputRef={ref} disabled={lock} search={async s=>(await request<{dati:{id:string;codice_cliente:string;ragione_sociale:string;attivo:boolean}[]}>('/api/clienti?'+new URLSearchParams({mandante,q:s}))).dati.filter(c=>c.attivo).map(c=>({id:c.id,code:c.codice_cliente,name:c.ragione_sociale}))} select={c=>{setClient(c);setArticle(undefined)}}/>
+  <OrderLookup label="Cliente" placeholder="Codice o parte della ragione sociale" selected={client&&client.code+' · '+client.name} inputRef={ref} disabled={lock} search={cercaClienti(request,mandante)} select={c=>{setClient(c);setArticle(undefined)}}/>
   <ArticleLookup key={client?.id} request={request} mandante={mandante} disabled={!client||lock} select={setArticle}/>
   {article&&client&&<><strong>{client.name} → {article.code} · {article.name}</strong>
    <Editor key={client.id+article.id} {...props} bloccaNavigazione={setLock} url={'/api/scaglioni?'+new URLSearchParams({mandante,cliente:client.id,articolo:article.id})}/></>}
@@ -40,7 +41,10 @@ function Editor({url,scrivi,bloccaNavigazione,request}:Props&{url:string}){
   wait(true);error('')
   try{reset(await request<Data>(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({fasce,revisione:original.revisione})}));message('Condizioni salvate. Le nuove regole valgono al prossimo calcolo.')}catch(e){error(errorText(e))}finally{wait(false)}
  }
- return <><p className="ap-muted">Per tutta la riga vale la soglia più alta raggiunta. Sotto la prima valgono le condizioni ordinarie. Lo sconto su listino sostituisce quello di riga; l’extra si applica dopo lo sconto base. Le fasce non si sommano alle promozioni. Lo sconto manuale ha precedenza.</p>
+ const actions=original&&scrivi?<div className="ap-actions"><button className="ap-secondary" disabled={busy||rows.length>=30} onClick={()=>update([...rows,{soglia:'',tipo:'netto',valore:''}])}>+ Aggiungi fascia</button>
+ <button className="ap-secondary" disabled={!dirty||busy} onClick={()=>reset(original)}>Annulla</button>
+ <button className="ap-primary" disabled={!dirty||busy} onClick={()=>void save()}>Salva particolarità</button></div>:null
+ return <>{actions}{!scrivi&&<small>Sola lettura</small>}<p className="ap-muted">Per tutta la riga vale la soglia più alta raggiunta. Sotto la prima valgono le condizioni ordinarie. Lo sconto su listino sostituisce quello di riga; l’extra si applica dopo lo sconto base. Le fasce non si sommano alle promozioni. Lo sconto manuale ha precedenza.</p>
  {err&&<p role="alert" className="ap-error">{err}</p>}{msg&&<p role="status">{msg}</p>}
  {!original?!err&&'Caricamento…':<>{!rows.length&&<p>Nessuna fascia impostata.</p>}
  {rows.map((r,i)=><fieldset key={i} disabled={busy||!scrivi} className="ap-tiers">
@@ -48,7 +52,5 @@ function Editor({url,scrivi,bloccaNavigazione,request}:Props&{url:string}){
  <label className="ap-label">Condizione<select value={r.tipo} onChange={e=>edit(i,{tipo:e.target.value,valore:''})}><option value="netto">Prezzo netto unitario</option><option value="sconto">Sconto sul listino</option><option value="extra">Sconto extra sul netto base</option></select></label>
  <label className="ap-label">{r.tipo==='netto'?'Prezzo (€)':'Sconto (%)'}<input inputMode="decimal" value={r.valore} onChange={e=>edit(i,{valore:e.target.value})}/></label>
  <button className="ap-secondary" onClick={()=>update(rows.filter((_,j)=>i!==j))}>Rimuovi</button></fieldset>)}
- {scrivi?<div className="ap-actions"><button className="ap-secondary" disabled={busy||rows.length>=30} onClick={()=>update([...rows,{soglia:'',tipo:'netto',valore:''}])}>+ Aggiungi fascia</button>
- <button className="ap-secondary" disabled={!dirty||busy} onClick={()=>reset(original)}>Annulla</button>
- <button className="ap-primary" disabled={!dirty||busy} onClick={()=>void save()}>Salva particolarità</button></div>:<small>Sola lettura</small>}</>}</>
+ {actions}</>}</>
 }

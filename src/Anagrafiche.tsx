@@ -1,5 +1,5 @@
 import {Registro} from './Email'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiCliente } from './lib/anagrafiche'
 
 type Summary = {id:string;codice_cliente:string;ragione_sociale:string;citta:string;attivo:boolean}
@@ -11,6 +11,8 @@ type Props = {
 const btn='rounded bg-slate-700 px-4 py-2 text-white disabled:opacity-40'
 const secondary='rounded border border-slate-300 px-3 py-2 disabled:opacity-40'
 export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazione}:Props){
+  const searchRef=useRef<HTMLInputElement>(null)
+  const sequence=useRef(0)
   const [query,setQuery]=useState('')
   const [descrizione,descrivi]=useState(''),[criterio,modo]=useState('inizia'),[famiglia,fam]=useState('')
   const [lastQuery,setLastQuery]=useState('')
@@ -35,10 +37,22 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   const endpoint='/api/'+tipo
   const url=(id='')=>endpoint+(id?'/'+encodeURIComponent(id):'')+'?mandante='+encodeURIComponent(mandante)
   const showError=(e:unknown)=>setError(e instanceof Error?e.message:'Operazione non riuscita')
+  useEffect(()=>{
+    if(tipo!=='clienti')return
+    let active=true
+    const seq=++sequence.current
+    void request<{dati:Summary[];altre:boolean}>('/api/clienti?mandante='+encodeURIComponent(mandante))
+      .then(result=>{if(active&&seq===sequence.current){setRows(result.dati);setMore(result.altre);setLoaded(true)}})
+      .catch(e=>{if(active&&seq===sequence.current)setError(e instanceof Error?e.message:'Ricerca non disponibile')})
+    return()=>{active=false}
+  },[mandante,tipo,request])
   async function search(q=tipo==='clienti'?query:new URLSearchParams({codice:query,descrizione,criterio,famiglia}).toString(),next=0){
+    if(busy&&editing===null)return
+    const seq=++sequence.current
     setBusy(true);setError('');setRows([]);setLoaded(false)
     try{
       const result=await request<{dati:(Summary|Articolo)[];altre:boolean}>(url()+'&'+(tipo==='clienti'?'q='+encodeURIComponent(q):q)+'&offset='+next)
+      if(seq!==sequence.current)return
       setRows(result.dati);setMore(result.altre);setOffset(next);setLastQuery(q);setLoaded(true)
     }catch(e){showError(e)}finally{setBusy(false)}
   }
@@ -49,10 +63,13 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       setEditing({id:identifier,revisione,dati})
     }catch(e){showError(e)}finally{setBusy(false)}
   }
+  function setContatti(email_referenti:DatiCliente['email_referenti']){
+    if(editing)setEditing({...editing,dati:{...editing.dati,email_referenti}})
+  }
   async function save(e:FormEvent){
     e.preventDefault();if(!editing||busy||!scrivi)return
     const result=schemaCliente.safeParse(editing.dati)
-    if(!result.success){setError('Verifica codice cliente, ragione sociale, email e lunghezza dei campi.');return}
+    if(!result.success){setError(result.error.issues.find(i=>i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica codice cliente, ragione sociale, email e lunghezza dei campi.');return}
     setBusy(true);setError('');setMessage('')
     try{
       await request<{id:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione})})
@@ -60,6 +77,10 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       await search(result.data.codice_cliente)
     }catch(e){showError(e)}finally{setBusy(false)}
   }
+  const actions=editing&&<div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
+  const pager=loaded&&<div className="flex gap-2"><button className={secondary} disabled={busy||!offset} onClick={()=>void search(lastQuery,Math.max(0,offset-50))}>Precedente</button><button className={secondary} disabled={busy||!more} onClick={()=>void search(lastQuery,offset+50)}>Successiva</button></div>
+  const buttons=<><button type="button" data-f2="search" disabled={busy} className={btn} onClick={()=>{if(!document.activeElement?.closest('form'))searchRef.current?.focus();void search()}}>Cerca · F2</button>
+        {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}</>
   return <section className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
     <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Puoi combinare codice, descrizione e famiglia.'}</p>
@@ -67,29 +88,45 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
     {editing?<form onSubmit={save} className="space-y-4">
       <h3 className="font-semibold">{editing.id?'Scheda cliente':'Nuovo cliente'}</h3>
+      {actions}
       {editing.id&&<details className="ap-mail-entry" key={editing.id}><summary>Email inviate</summary><Registro request={request} mandante={mandante} cliente={editing.id}/></details>}
       <fieldset disabled={busy||!scrivi} className="grid gap-3 sm:grid-cols-2">
         {campiCliente.map(([key,label,max])=><label key={key} className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
           {label}{(key==='codice_cliente'||key==='ragione_sociale')?' *':''}
           {key==='note'?<textarea rows={3} maxLength={max} className="mt-1 w-full rounded border p-2" value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})}/>:<input required={key==='codice_cliente'||key==='ragione_sociale'} type={key==='email'?'email':'text'} maxLength={max} value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})} className="mt-1 w-full rounded border p-2"/>}
         </label>)}
+        <div className="sm:col-span-2 space-y-3 rounded-lg border p-3">
+          <h4 className="font-semibold">Email referenti</h4>
+          <p className="text-sm text-slate-600">Per ogni invio puoi scegliere il principale o uno dei referenti.</p>
+          {editing.dati.email_referenti.map((r,i)=><div key={i} className="flex flex-wrap items-end gap-2">
+            <label className="ap-label flex-1 min-w-[160px]">Nome o ufficio (facoltativo)
+              <input value={r.nome} maxLength={120} placeholder="Es. Ufficio acquisti" onChange={e=>setContatti(editing.dati.email_referenti.map((v,j)=>j===i?{...v,nome:e.target.value}:v))}/>
+            </label>
+            <label className="ap-label flex-1 min-w-[190px]">Email referente {i+1}
+              <input required type="email" maxLength={254} value={r.email} onChange={e=>setContatti(editing.dati.email_referenti.map((v,j)=>j===i?{...v,email:e.target.value}:v))}/>
+            </label>
+            {scrivi&&<button type="button" className={secondary} aria-label={'Rimuovi referente '+(i+1)} onClick={()=>setContatti(editing.dati.email_referenti.filter((_,j)=>i!==j))}>Rimuovi</button>}
+          </div>)}
+          {scrivi&&<button className={secondary} type="button" disabled={editing.dati.email_referenti.length>=20} onClick={()=>setContatti([...editing.dati.email_referenti,{nome:'',email:''}])}>+ Aggiungi referente</button>}
+        </div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={editing.dati.attivo} onChange={e=>setEditing({...editing,dati:{...editing.dati,attivo:e.target.checked}})}/>Cliente attivo</label>
       </fieldset>
-      <div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
+      {actions}
     </form>:<>
       <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void search()}}>
-        <label className="min-w-[180px] flex-1 text-sm">{tipo==='clienti'?'Cerca codice, ragione sociale o città':'Codice articolo'}<input value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} disabled={busy} className="mt-1 w-full rounded border p-2"/></label>
+        <label className="min-w-[180px] flex-1 text-sm">{tipo==='clienti'?'Codice, parte della ragione sociale o città':'Codice articolo'}<input ref={searchRef} value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} readOnly={busy} className="mt-1 w-full rounded border p-2"/></label>
         {tipo==='articoli'&&<>
           <label className="ap-label">Criterio descrizione<select disabled={busy} value={criterio} onChange={e=>modo(e.target.value)}><option value="inizia">Inizia con</option><option value="contiene">Contiene</option></select></label>
           <label className="ap-label flex-1 min-w-[170px]">Descrizione prodotto<input disabled={busy} maxLength={100} value={descrizione} onChange={e=>descrivi(e.target.value)}/></label>
           <label className="ap-label">Famiglia<input disabled={busy} maxLength={100} value={famiglia} onChange={e=>fam(e.target.value)}/></label>
         </>}
-        <button disabled={busy} className={btn}>Cerca</button>
-        {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}
+        {buttons}
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1}>Cerca</button>
       </form>
+      {pager}
       {busy&&<p>Caricamento…</p>}{loaded&&!rows.length&&<p>Nessun risultato.</p>}
       {rows.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{(tipo==='clienti'?['Codice','Ragione sociale','Città','Stato','']:['Codice','Descrizione','Famiglia']).map((h,i)=><th key={i} className="p-2">{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id} className="border-t">{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td><td><button className="underline" disabled={busy} onClick={()=>void open(r.id)}>Scheda</button></td></>:<><td className="p-2">{r.codice}</td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
-      {loaded&&<div className="flex gap-2"><button className={secondary} disabled={busy||!offset} onClick={()=>void search(lastQuery,Math.max(0,offset-50))}>Precedente</button><button className={secondary} disabled={busy||!more} onClick={()=>void search(lastQuery,offset+50)}>Successiva</button></div>}
+      {pager}{loaded&&<div className="ap-actions">{buttons}</div>}
     </>}
   </section>
 }

@@ -117,3 +117,8 @@
 .ap-sidebar nav button span{max-width:185px}
 .ap-work .ap-finder{grid-template-columns:minmax(0,1fr) auto minmax(0,1.6fr)}
 @media(max-width:850px){.ap-work .ap-finder{grid-template-columns:1fr}}
+
+.ap-dialog .ap-results{position:static;max-height:min(38vh,300px);min-width:0}
+.ap-lookup .ap-results{overscroll-behavior:contain}
+.ap-actions,.ap-keybar{flex-wrap:wrap}
+.ap-legacy form>div.ap-actions{display:flex;flex-wrap:wrap;gap:8px}

@@ -1,3 +1,5 @@
+import {cercaClienti} from './lib/ricerca'
+import type { Contatto } from './lib/anagrafiche'
 import {useEffect,useRef,useState} from 'react'
 import OrderLookup,{type LookupItem} from './components/OrderLookup'
 import type {BozzaSalvata} from './lib/bozze'
@@ -22,9 +24,11 @@ export function Registro({mandante,request,cliente}:{cliente?:string}&Base){
   void request<Page>('/api/email?mandante='+mandante+(cliente?'&cliente='+cliente:'')+'&offset='+offset).then(v=>{if(live){show(v);fail('')}}).catch(e=>{if(live)fail(err(e))})
   return()=>{live=false}
  },[mandante,cliente,request,offset,tick])
+ const pager=page&&<div className="ap-actions"><button type="button" className="ap-secondary" disabled={!offset} onClick={()=>move(offset-25)}>Precedente</button><button type="button" className="ap-secondary" disabled={!page.altre} onClick={()=>move(offset+25)}>Successiva</button></div>
  return <div className="space-y-3">
  <div className="ap-actions"><strong>Registro invii</strong><button type="button" className="ap-secondary" onClick={()=>{move(0);refresh(tick+1)}}>Aggiorna</button></div>
  {error?<p role="alert">{error}</p>:!page?'Caricamento…':!page.dati.length?'Nessun invio registrato.':<>
+ {pager}
  {page.dati.map(r=><details key={r.id} className="ap-mail-entry">
   <summary><span className="ap-muted">{new Date(r.istante).toLocaleString('it-IT',{timeZone:'Europe/Rome'})} · {r.numero?'Ordine B-'+r.numero+' rev. '+r.revisione:'Documentazione'}</span>
    <strong className="block">{r.cliente_nome} · {r.oggetto}</strong><span>{r.destinatario} · {statusText[r.stato]}</span></summary>
@@ -32,11 +36,16 @@ export function Registro({mandante,request,cliente}:{cliente?:string}&Base){
   <p className="whitespace-pre-wrap">{r.testo}</p>
   <p>Allegati: {r.allegati.map(f=>f.nome+' ('+size(f.byte)+')').join(', ')}</p>
  </details>)}
- <div className="ap-actions"><button type="button" className="ap-secondary" disabled={!offset} onClick={()=>move(offset-25)}>Precedente</button><button type="button" className="ap-secondary" disabled={!page.altre} onClick={()=>move(offset+25)}>Successiva</button></div></>}
+ {pager}</>}
  </div>
 }
-type Recipient={id:string;name:string;email:string}
-export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy}:Base&{ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
+type Rubrica={email:string;email_referenti:Contatto[]}
+type Recipient={id:string;name:string;email:string;contatti:Contatto[]}
+function destinatario(id:string,name:string,c:Rubrica):Recipient{
+ const principale=c.email?[{nome:'Principale',email:c.email}]:[]
+ return {id,name,email:c.email,contatti:[...principale,...c.email_referenti]}
+}
+export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra}:Base&{extra?:React.ReactNode;ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
  const ref=useRef<HTMLInputElement>(null),running=useRef(false),key=useRef(crypto.randomUUID())
  const [people,set]=useState<Recipient[]>([]),[config,configure]=useState<Page>(),[files,attach]=useState<File[]>([])
  const [error,fail]=useState(''),[results,report]=useState<string[]>([]),[busy,wait]=useState(false),[review,preview]=useState(false),[done,finish]=useState(false)
@@ -47,7 +56,7 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy}:Base&{
  useEffect(()=>{
   let live=true
   void request<Page>(path+(ordine?'&cliente='+ordine.dati.cliente_id:'')).then(v=>{if(live)configure(v)}).catch(e=>{if(live)fail(err(e))})
-  if(ordine)void request<{ragione_sociale:string;email:string}>('/api/clienti/'+ordine.dati.cliente_id+'?mandante='+mandante).then(c=>{if(live)set([{id:ordine.dati.cliente_id,name:c.ragione_sociale,email:c.email}])}).catch(e=>{if(live)fail(err(e))})
+  if(ordine)void request<Rubrica & {ragione_sociale:string}>('/api/clienti/'+ordine.dati.cliente_id+'?mandante='+mandante).then(c=>{if(live)set([destinatario(ordine.dati.cliente_id,c.ragione_sociale,c)])}).catch(e=>{if(live)fail(err(e))})
   return()=>{live=false}
  },[request,path,ordine,mandante])
  useEffect(()=>{lock(ordine?busy:busy||changed);onBusy?.(busy);return()=>{lock(false);onBusy?.(false)}},[lock,ordine,busy,changed,onBusy])
@@ -55,8 +64,8 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy}:Base&{
   if(people.some(p=>p.id===c.id)||people.length>=20)return
   wait(true);fail('')
   try{
-   const r=await request<{email:string}>('/api/clienti/'+c.id+'?mandante='+mandante)
-   {set(prev=>[...prev,{id:c.id,name:c.name,email:r.email}]);dirty(true)}
+   const r=await request<Rubrica>('/api/clienti/'+c.id+'?mandante='+mandante)
+   {set(prev=>[...prev,destinatario(c.id,c.name,r)]);dirty(true)}
   }catch(e){fail(err(e))}finally{wait(false)}
  }
  const isReal=config?.modalita==='reale'
@@ -85,22 +94,31 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy}:Base&{
    finish(true);dirty(false);onDone?.()
   }catch(e){fail(err(e));preview(false)}finally{wait(false);running.current=false}
  }
+ const actions=<div className="ap-actions">{ordine&&<button type="button" className="ap-secondary" onClick={async()=>{const {pdfBozza}=await import('./lib/pdf-bozza');pdfBozza(ordine,nome,true).save('Conferma-B-'+ordine.numero+'-rev-'+ordine.revisione+'.pdf')}}>Anteprima allegato PDF · B-{ordine.numero} rev. {ordine.revisione}</button>}{!done&&<div className="ap-actions">{review?<><button type="button" className="ap-secondary" disabled={busy} onClick={()=>preview(false)}>Modifica</button>
+ <button type="button" className="ap-primary" disabled={busy} onClick={()=>void send()}>{busy?'Operazione in corso…':(isReal?'Conferma invio':'Conferma simulazione')+' · '+people.length+' email'}</button></>:<button type="button" className="ap-primary" disabled={busy||!config} onClick={check}>Controlla prima dell’invio</button>}</div>}{extra}</div>
  return <div className="space-y-3">
  <p className={isReal?'ap-warning':'ap-muted'}>{config?isReal?'Invio reale da '+config.mittente:'Simulazione · nessun messaggio uscirà dal collaudo.':'Verifica configurazione…'}</p>
+ {actions}
  <fieldset disabled={busy||review||done} className="space-y-3" onChange={()=>dirty(true)}>
- {!ordine&&!review&&<OrderLookup inputRef={ref} label="Aggiungi cliente · invio individuale, fino a 20 clienti" placeholder="Codice o ragione sociale" disabled={busy||people.length>=20} select={c=>void choose(c)} search={async s=>(await request<{dati:{id:string;codice_cliente:string;ragione_sociale:string;attivo:boolean}[]}>('/api/clienti?'+new URLSearchParams({mandante,q:s}))).dati.filter(c=>c.attivo).map(c=>({id:c.id,code:c.codice_cliente,name:c.ragione_sociale}))}/>}
- {people.map(p=><div key={p.id} className="flex flex-wrap gap-2 items-end"><label className="ap-label flex-1">{p.name}<input type="email" placeholder="Email per questo invio" value={p.email} maxLength={254} onChange={e=>set(people.map(x=>x.id===p.id?{...x,email:e.target.value}:x))}/></label>
+ {!ordine&&!review&&<OrderLookup inputRef={ref} label="Aggiungi cliente · invio individuale, fino a 20 clienti" placeholder="Codice o parte della ragione sociale" disabled={busy||people.length>=20} select={c=>void choose(c)} search={cercaClienti(request,mandante)}/>}
+ {people.map(p=><div key={p.id} className="flex flex-wrap gap-2 items-end">
+ <strong className="w-full">{p.name}</strong>
+ {!!p.contatti.length&&<label className="ap-label min-w-0 w-full">Destinatario
+ <select value={p.contatti.some(c=>c.email===p.email)?p.email:''} onChange={e=>set(people.map(x=>x.id===p.id?{...x,email:e.target.value}:x))}>
+ <option value="">Altro indirizzo</option>
+ {p.contatti.map(c=><option key={c.email} value={c.email}>{c.nome||'Referente'} · {c.email}</option>)}
+ </select></label>}
+ <label className="ap-label flex-1">Email per questo invio<input type="email" placeholder="Email per questo invio" value={p.email} maxLength={254} onChange={e=>set(people.map(x=>x.id===p.id?{...x,email:e.target.value}:x))}/></label>
  {!ordine&&!review&&<button type="button" className="ap-secondary" onClick={()=>set(people.filter(x=>x.id!==p.id))}>Rimuovi</button>}</div>)}
  <label className="ap-label">Oggetto<input value={subject} maxLength={200} onChange={e=>title(e.target.value)}/></label>
  <label className="ap-label">Messaggio<textarea value={body} rows={6} maxLength={12000} onChange={e=>write(e.target.value)}/></label>
  {!ordine&&!review&&<label className="ap-label">Allega da disco · PDF, XLS, XLSX · 8 file / 10 MB totali<input type="file" accept=".pdf,.xlsx,.xls" multiple onChange={e=>{attach([...files,...Array.from(e.target.files??[])]);e.target.value=''}}/></label>}
  {files.map((f,i)=><div key={i} className="ap-actions"><span>{f.name} · {size(f.size)}</span>{!review&&<button type="button" className="ap-secondary" onClick={()=>attach(files.filter((_,k)=>k!==i))}>Rimuovi</button>}</div>)}
  </fieldset>
- {ordine&&<button type="button" className="ap-secondary" onClick={async()=>{const {pdfBozza}=await import('./lib/pdf-bozza');pdfBozza(ordine,nome,true).save('Conferma-B-'+ordine.numero+'-rev-'+ordine.revisione+'.pdf')}}>Anteprima allegato PDF · B-{ordine.numero} rev. {ordine.revisione}</button>}
+ 
  {error&&<p role="alert" className="ap-error">{error}</p>}
  <div role="status">{results.map((r,i)=><p key={i}>{r}</p>)}</div>
- {!done&&<div className="ap-actions">{review?<><button type="button" className="ap-secondary" disabled={busy} onClick={()=>preview(false)}>Modifica</button>
- <button type="button" className="ap-primary" disabled={busy} onClick={()=>void send()}>{busy?'Operazione in corso…':(isReal?'Conferma invio':'Conferma simulazione')+' · '+people.length+' email'}</button></>:<button type="button" className="ap-primary" disabled={busy||!config} onClick={check}>Controlla prima dell’invio</button>}</div>}
+ {actions}
  </div>
 }
 
@@ -110,8 +128,8 @@ export default function Email({mandante,request,nome,scrivi,bloccaNavigazione}:B
  return <section className="space-y-4">
  <div className="ap-page-heading"><div><h1>Documentazione promozionale/commerciale</h1><p>{nome} · Brochure, listini e cataloghi</p></div></div>
  {scrivi&&<div className="ap-panel ap-work">
- <Compose key={key} request={request} mandante={mandante} nome={nome} lock={hold} onBusy={wait} onDone={()=>refresh(tick+1)}/>
- <button disabled={busy} className="ap-secondary justify-self-start" onClick={()=>{if(!lock||window.confirm('Scartare il messaggio non salvato?'))reset(key+1)}}>{lock?'Annulla':'Nuova email'}</button>
+ <Compose key={key} request={request} mandante={mandante} nome={nome} lock={hold} onBusy={wait} extra={<button disabled={busy} className="ap-secondary justify-self-start" onClick={()=>{if(!lock||window.confirm('Scartare il messaggio non salvato?'))reset(key+1)}}>{lock?'Annulla':'Nuova email'}</button>} onDone={()=>refresh(tick+1)}/>
+ 
  </div>}
  <div className="ap-panel ap-work"><Registro key={tick} mandante={mandante} request={request}/></div>
  </section>

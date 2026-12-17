@@ -1,7 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createAuthClient } from '@neon/auth'
 import Anagrafiche from './Anagrafiche'
-import BozzeOrdini from './BozzeOrdini'
+import OrderEntry from './OrderEntry'
+import Dashboard from './Dashboard'
+import {LayoutDashboard,ClipboardList,Archive,Users,Package,ShieldCheck,Building2,LogOut,ArrowRight,ChevronRight} from 'lucide-react'
+import {dateIt,money} from './lib/order-entry'
+import './connected.css'
 
 const auth = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL as string)
 type Identity = { nome:string }
@@ -28,7 +32,8 @@ export default function Connected() {
   const [error,setError] = useState('')
   const [mandante,setMandante] = useState('')
   const [kind,setKind] = useState<'ordini'|'fatture'>('ordini')
-  const [section,setSection]=useState<'archivi'|'clienti'|'articoli'|'bozze'>('archivi')
+  const [section,setSection]=useState<'home'|'archivi'|'clienti'|'articoli'|'bozze'>('home')
+  const [newOrder,setNewOrder]=useState(false)
   const [navigationLocked,setNavigationLocked]=useState(false)
   const [rows,setRows] = useState<Row[]>([])
   const [lines,setLines] = useState<Row[]>([])
@@ -38,6 +43,7 @@ export default function Connected() {
     const user = await get<Identity>('/api/me')
     const result = await get<{dati:Mandante[]}>('/api/mandanti?bozze=1')
     setIdentity(user); setMandanti(result.dati)
+    if(result.dati.length===1){setMandante(result.dati[0].id);setKind(result.dati[0].ordini?'ordini':'fatture')}
   }
   useEffect(() => {
     let active = true
@@ -60,7 +66,7 @@ export default function Connected() {
     finally {setPassword('');setBusy(false)}
   }
   async function signOut() {
-    setBusy(true); setIdentity(null); setMandanti([]);setMandante('');setRows([]);setLines([]);setLoaded(false);setOffset(0);setError('')
+    setBusy(true); setIdentity(null); setMandanti([]);setMandante('');setRows([]);setLines([]);setLoaded(false);setOffset(0);setError('');setSection('home');setNewOrder(false)
     try {const result=await auth.signOut();if(result.error)throw new Error('Uscita non completata. Riprova.')} catch {setError('Uscita non completata. Riprova.')}
     finally {setBusy(false)}
   }
@@ -75,21 +81,25 @@ export default function Connected() {
     try{setLines((await get<{dati:Row[]}>(`/api/ordini/${encodeURIComponent(id)}/righe`)).dati)}catch(e){setError(e instanceof Error?e.message:'Errore')}finally{setBusy(false)}
   }
   const selected=mandanti.find(m=>m.id===mandante)
-  const button='rounded bg-slate-700 px-4 py-2 text-white disabled:opacity-40'
-  return <main className="min-h-screen bg-slate-50 p-4 text-slate-800 sm:p-8"><div className="mx-auto max-w-5xl space-y-5">
-    <header className="rounded-xl bg-[#464F56] p-5 text-white"><h1 className="text-2xl font-bold">AgenziaPro</h1><p>COLLAUDO · database Neon · esclusivamente dati sintetici</p></header>
-    {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
-    {!identity ? <form onSubmit={signIn} className="mx-auto max-w-md space-y-4 rounded-xl bg-white p-6 shadow-sm"><h2 className="text-xl font-semibold">Accesso riservato</h2><p className="text-sm">Solo account autorizzati. Non è prevista registrazione pubblica via email.</p><label className="block">Email<input required type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} className="mt-1 w-full rounded border p-2"/></label><label className="block">Password<input required type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded border p-2"/></label><button disabled={busy} className={button}>{busy?'Attendere…':'Accedi'}</button> <button type="button" disabled={busy} onClick={()=>void signOut()} className="text-sm underline">Azzera sessione</button><button type="button" disabled={busy} onClick={()=>{setBusy(true);setError('');void auth.signIn.social({provider:'google',callbackURL:window.location.origin+'/'}).then(r=>{if(r.error)setError('Accesso Google non riuscito.');setBusy(false)}).catch(()=>{setError('Accesso Google non disponibile.');setBusy(false)})}} className="block w-full rounded border p-2">Accedi con Google</button></form> : <>
-      <div className="flex items-center justify-between"><span>Utente: <strong>{identity.nome}</strong></span><button disabled={busy||navigationLocked} className={button} onClick={()=>void signOut()}>Esci</button></div>
-      <div className="rounded-xl bg-white p-4 shadow-sm space-y-3">
-        <label className="block text-sm font-medium">Ditta mandante<select aria-label="Mandante" disabled={busy||navigationLocked} value={mandante} onChange={e=>{setMandante(e.target.value);const m=mandanti.find(x=>x.id===e.target.value);setKind(m?.ordini?'ordini':'fatture');setSection('archivi');setRows([]);setLines([]);setLoaded(false);setOffset(0)}} className="mt-1 block w-full rounded border p-2"><option value="">Seleziona mandante</option>{mandanti.map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}</select></label>
-        <nav className="flex flex-wrap gap-2">{(['archivi','bozze','clienti','articoli'] as const).map(s=><button key={s} onClick={()=>setSection(s)} disabled={busy||navigationLocked||!selected||(s==='bozze'&&!selected.ordini)||(s==='clienti'&&!selected.clienti)||(s==='articoli'&&!selected.articoli)} className={(section===s?'bg-slate-700 text-white':'bg-slate-100')+' rounded px-4 py-2 disabled:opacity-40'}>{s==='archivi'?'Ordini e fatture':s==='bozze'?'Bozze ordini':s==='clienti'?'Clienti':'Articoli'}</button>)}</nav>
-      </div>
-      {section==='bozze'&&selected?<BozzeOrdini key={mandante+section} mandante={mandante} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked}/>:section!=='archivi'&&section!=='bozze'&&selected?<Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:<section className="space-y-3 rounded-xl bg-white p-4 shadow-sm"><h2 className="font-semibold">Consultazione archivi</h2><div className="flex flex-wrap gap-3"><select aria-label="Archivio" disabled={busy||!selected} value={kind} onChange={e=>{setKind(e.target.value as 'ordini'|'fatture');setRows([]);setLines([]);setLoaded(false);setOffset(0)}} className="rounded border p-2"><option value="ordini" disabled={!selected?.ordini}>Ordini</option><option value="fatture" disabled={!selected?.fatture}>Fatture</option></select><button disabled={busy||!selected||!selected[kind]} onClick={()=>void load()} className={button}>Consulta</button></div>
-      {!mandanti.length&&<p>Nessun mandante abilitato.</p>}{busy&&<p>Caricamento…</p>}{loaded&&rows.length===0&&<p>Nessun documento.</p>}
-      {rows.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Numero','Data','Stato/natura','Imponibile',''].map(c=><th key={c} className="p-2">{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={fmt(r.id)} className="border-t"><td className="p-2">{fmt(r.numero)}</td><td className="p-2">{fmt(r.data_ordine??r.data_documento).slice(0,10)}</td><td className="p-2">{fmt(r.stato??r.natura)}</td><td className="p-2">{fmt(r.imponibile)} {fmt(r.valuta)}</td><td>{kind==='ordini'&&<button disabled={busy} onClick={()=>void details(fmt(r.id))} className="underline">Righe</button>}</td></tr>)}</tbody></table></div>}
-      {loaded&&<div className="flex gap-2"><button className={button} disabled={busy||offset===0} onClick={()=>void load(Math.max(0,offset-50))}>Precedente</button><button className={button} disabled={busy||rows.length<50} onClick={()=>void load(offset+50)}>Successiva</button></div>}
-      {lines.length>0&&<div className="border-t pt-3"><h3 className="font-semibold">Righe ordine</h3>{lines.map(r=><p key={fmt(r.id)} className="py-2 text-sm">{fmt(r.codice_snapshot)} · {fmt(r.descrizione_snapshot)} · {fmt(r.quantita)} {fmt(r.um)} · {fmt(r.importo)} €</p>)}</div>}</section>}
-    </>}
-  </div></main>
+  const nav = [
+    {id:'home' as const,label:'Panoramica',icon:LayoutDashboard,allowed:true},
+    {id:'bozze' as const,label:'Order entry',icon:ClipboardList,allowed:!!selected?.ordini},
+    {id:'archivi' as const,label:'Ordini e fatture',icon:Archive,allowed:!!(selected?.ordini||selected?.fatture)},
+    {id:'clienti' as const,label:'Clienti',icon:Users,allowed:!!selected?.clienti},
+    {id:'articoli' as const,label:'Catalogo articoli',icon:Package,allowed:!!selected?.articoli},
+  ]
+  function navigate(s:typeof section,newOrder=false){setNewOrder(newOrder);setSection(s)}
+  const google=()=>{setBusy(true);setError('');void auth.signIn.social({provider:'google',callbackURL:window.location.origin+'/'}).then(r=>{if(r.error)setError('Accesso Google non riuscito.');setBusy(false)}).catch(()=>{setError('Accesso Google non disponibile.');setBusy(false)})}
+  if(!identity)return <main className="ap-login"><div className="ap-login-brand"><div className="ap-logo"><span>AP</span> AgenziaPro</div><div><div className="ap-eyebrow">Area commerciale digitale</div><h1>Più tempo per vendere.<br/>Meno tempo per inserire.</h1><p>Un unico spazio per ordini, clienti e mandanti.</p></div><div className="ap-login-foot">Ambiente dimostrativo · Dati sintetici</div></div><div className="ap-login-main"><form onSubmit={signIn} className="ap-login-form"><span className="ap-tag">COLLAUDO</span><h2>Bentornato</h2><p>Accedi al tuo spazio di lavoro riservato.</p>{error&&<div role="alert" className="ap-error">{error}</div>}<label className="ap-label">Email<input required type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="nome@azienda.it"/></label><label className="ap-label">Password<input required type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="La tua password"/></label><button disabled={busy} className="ap-primary">{busy?'Attendere…':'Accedi'} <ArrowRight size={17}/></button><button type="button" disabled={busy} onClick={google} className="ap-secondary">Accedi con Google</button><button type="button" disabled={busy} onClick={()=>void signOut()} className="ap-text-btn">Azzera sessione</button><p className="ap-muted">Accesso consentito esclusivamente agli account autorizzati.</p></form></div></main>
+  return <main className="ap-shell">
+    <aside className="ap-sidebar"><div className="ap-logo"><span>AP</span> AgenziaPro</div><div className="ap-nav-heading">AREA DI LAVORO</div><nav>{nav.map(({id,label,icon:Icon,allowed})=><button key={id} onClick={()=>navigate(id)} disabled={busy||navigationLocked||!allowed} className={section===id?'active':''} aria-current={section===id?'page':undefined}><Icon size={19}/><span>{label}</span></button>)}</nav><div className="ap-sidebar-bottom"><ShieldCheck size={18}/><div><strong>Collaudo protetto</strong><small>Solo dati sintetici</small></div></div></aside>
+    <div className="ap-main"><header className="ap-top"><div className="ap-context"><Building2 size={20}/><label><small>MANDANTE ATTIVO</small><select aria-label="Mandante" disabled={busy||navigationLocked} value={mandante} onChange={e=>{setMandante(e.target.value);const m=mandanti.find(x=>x.id===e.target.value);setKind(m?.ordini?'ordini':'fatture');navigate('home');setRows([]);setLines([]);setLoaded(false);setOffset(0)}}><option value="">Seleziona mandante</option>{mandanti.map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}</select></label></div><div className="ap-user"><span className="ap-tag ap-tag-green"><span className="ap-dot"/> Collaudo</span><div className="ap-avatar">{identity.nome.slice(0,2).toUpperCase()}</div><span className="ap-user-name">{identity.nome}</span><button aria-label="Esci" title="Esci" className="ap-icon-btn" disabled={busy||navigationLocked} onClick={()=>void signOut()}><LogOut size={18}/></button></div></header>
+    <div className="ap-content">{error&&<div role="alert" className="ap-error">{error}</div>}
+    {!selected?<div className="ap-panel ap-empty"><Building2 size={35}/><h2>Seleziona una ditta mandante</h2><p>{mandanti.length?'Scegli il contesto di lavoro dal menu in alto.':'Nessun mandante abilitato.'}</p></div>:section==='home'?<Dashboard key={mandante} mandante={selected} user={identity.nome} request={get} onNavigate={navigate}/>:section==='bozze'?<OrderEntry key={mandante+section} mandante={mandante} nomeMandante={selected.nome} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked} nuovo={newOrder}/>:section==='clienti'||section==='articoli'?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Anagrafiche</div><h1>{section==='clienti'?'Clienti':'Catalogo articoli'}</h1><p>{selected.nome}</p></div></div><div className="ap-legacy"><Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/></div></>:<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Documenti</div><h1>Ordini e fatture</h1><p>Consulta i documenti storici del mandante selezionato.</p></div></div><section className="ap-panel ap-archive"><div className="ap-panel-head"><div className="ap-actions"><select aria-label="Archivio" disabled={busy||!selected} value={kind} onChange={e=>{setKind(e.target.value as 'ordini'|'fatture');setRows([]);setLines([]);setLoaded(false);setOffset(0)}}><option value="ordini" disabled={!selected.ordini}>Ordini</option><option value="fatture" disabled={!selected.fatture}>Fatture</option></select><button disabled={busy||!selected[kind]} onClick={()=>void load()} className="ap-primary">Consulta archivio</button></div><span className="ap-muted">Sola lettura</span></div>
+      {busy&&<div className="ap-empty">Caricamento…</div>}{!busy&&loaded&&rows.length===0&&<div className="ap-empty">Nessun documento.</div>}{!loaded&&!busy&&<div className="ap-empty"><Archive size={32}/> Seleziona un archivio e consulta i documenti.</div>}
+      {rows.length>0&&<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Numero','Data','Stato/natura','Imponibile',''].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={fmt(r.id)}><td><strong>{fmt(r.numero)}</strong></td><td>{dateIt(fmt(r.data_ordine??r.data_documento))}</td><td><span className="ap-tag">{fmt(r.stato??r.natura).replaceAll('_',' ')}</span></td><td className="ap-num">{Number(r.imponibile).toLocaleString('it-IT',{minimumFractionDigits:2})} {fmt(r.valuta)}</td><td>{kind==='ordini'&&<button disabled={busy} onClick={()=>void details(fmt(r.id))} className="ap-secondary">Righe <ChevronRight size={15}/></button>}</td></tr>)}</tbody></table></div>}
+      {loaded&&<div className="ap-panel-head"><span className="ap-muted">{rows.length} documenti visualizzati</span><div className="ap-actions"><button className="ap-secondary" disabled={busy||offset===0} onClick={()=>void load(Math.max(0,offset-50))}>Precedente</button><button className="ap-secondary" disabled={busy||rows.length<50} onClick={()=>void load(offset+50)}>Successiva</button></div></div>}
+      {lines.length>0&&<div className="ap-panel-head ap-archive-lines"><h3>Righe del documento selezionato</h3>{lines.map(r=><p key={fmt(r.id)}>{fmt(r.codice_snapshot)} · {fmt(r.descrizione_snapshot)} · {fmt(r.quantita)} {fmt(r.um)} · {money(fmt(r.importo))}</p>)}</div>}</section></>}
+    </div><footer className="ap-footer">AgenziaPro · Collaudo · Nessun inoltro di ordini o email reali</footer></div>
+  </main>
 }

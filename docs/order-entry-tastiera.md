@@ -1,7 +1,9 @@
 # AgenziaPro — Standard tastiera per order entry
 
 Decisione utente, 17/12/2026: adottare le convenzioni di Passepartout Mexal
-come riferimento per la futura revisione UI/UX. Questa specifica sostituisce
+come riferimento esclusivamente per l'ergonomia da tastiera; grafica e UX
+visiva di AgenziaPro sono autonome, moderne e orientate alla leggibilità.
+Questa specifica sostituisce
 le precedenti proposte di assegnazione dei tasti funzione.
 
 ## Convenzioni di riferimento
@@ -79,4 +81,15 @@ F3 sul prezzo, per esempio, è documentato nella maschera di righe collegate.
 - [Ricerca clienti](https://www.edupass.it/manuali/manualistica-mexal/manuale-prodotto?a=manuale-prodotto/azienda/docuvision/gestione-documento/parametri-ordinepreventivomatrice)
 - [Righe collegate](https://www.edupass.it/manuali/manualistica-mexal/manuale-prodotto?a=manuale-prodotto/magazzino/emissione-revisione-documenti/ordini-clienti-automatici/particolarit-righe-collegate)
 
-Stato: specifica di progetto, non ancora implementata in fase D.
+## Stato della bozza dimostrativa del 17 dicembre
+
+Implementati nel client connesso: ricerca esatta e assistita (F2/F3 e Invio),
+Tab nativo, Invio codice-quantità-codice, scheda cliente e articolo,
+condizioni applicate, inserimento F7, rimozione F8 con conferma, storico
+cliente-articolo Shift+F7, F9/F1 guida, F10 riepilogo e secondo F10 o pulsante
+per salvare la revisione, Esc, ricerca delle righe F11 e PDF dello snapshot
+salvato Shift+F11. Pulsanti equivalenti in caso di tasti riservati dal browser.
+La navigazione con frecce fuori dalle liste, la copia da un altro documento,
+la consultazione integrale dei listini e gli altri criteri avanzati rimangono
+evoluzioni della specifica. Il collaudo desktop a 20 righe via tastiera è
+ancora da eseguire sul browser effettivamente utilizzato dall'operatore.

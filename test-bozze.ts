@@ -3,6 +3,9 @@ import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
 import {createApi,type WithIdentity} from './server/api'
 import {nuovaBozza,type CalcoloBozza,type BozzaSalvata,type DatiBozza} from './src/lib/bozze'
+import {pdfBozza} from './src/lib/pdf-bozza'
+import {insertAt,fingerprint} from './src/lib/order-entry'
+import {mkdirSync,writeFileSync} from 'node:fs'
 
 const db=new PGlite()
 const id=(n:number)=>'22222222-2222-4222-8222-'+String(n).padStart(12,'0')
@@ -39,6 +42,16 @@ try{
  await check('oltre tre decimali',calc(data('1.0001')),400)
  const p=await check<CalcoloBozza>('promozione soglia inclusa',calc(data()),200)
  assert.equal(p.righe[0].netto,75);assert.equal(p.imponibile,1470)
+ const hist='/api/storico-articolo?mandante='+ma+'&cliente='+id(41)+'&articolo='+id(81)
+ const storico=await check<{dati:{numero:string;netto_unitario:string}[]}>('storico cliente-articolo con codice snapshot',call(hist),200)
+ assert.equal(storico.dati.length,1);assert.equal(storico.dati[0].numero,'TEST-001');assert.equal(Number(storico.dati[0].netto_unitario),60)
+ await check('storico senza permesso catalogo escluso',call(hist,'GET','reader'),403)
+ await check('storico mandante estraneo escluso',call(hist.replace(ma,mb)),403)
+ const zero=await check<{dati:unknown[]}>('storico articolo estraneo non esposto',call(hist.replace(id(81),id(84))),200);assert.equal(zero.dati.length,0)
+ const zeroClient=await check<{dati:unknown[]}>('storico cliente estraneo non esposto',call(hist.replace(id(41),id(42))),200);assert.equal(zeroClient.dati.length,0)
+ assert.deepEqual(insertAt(['a','c'],'b',1),{rows:['a','b','c'],index:1})
+ assert.deepEqual(insertAt(['a'],'b',null),{rows:['a','b'],index:1})
+ assert.notEqual(fingerprint(data()),fingerprint(data('4')));ok('inserimento posizionale e invalidazione anteprima')
  const below=await check<CalcoloBozza>('sotto minima separata dal prezzo',calc(data('4')),200)
  assert.equal(below.righe[0].netto,90);assert.equal(below.imponibile,352.8);assert.equal(below.minime_rispettate,false)
  const threshold=await check<CalcoloBozza>('sotto soglia promo',calc(data('19')),200)
@@ -58,7 +71,12 @@ try{
  const save=(d:unknown,user='editor')=>call(url(),'POST',user,d)
  await check('lettore non salva',save(body,'reader'),403)
  const saved=await check<BozzaSalvata>('salvataggio sintetico',save(body),201)
- assert.equal(saved.revisione,1)
+ assert.equal(saved.revisione,1);assert.deepEqual(saved.dati,data())
+ const pdf=pdfBozza(saved,'Mandante sintetico A')
+ assert.equal(pdf.getNumberOfPages(),1);assert.ok(pdf.output().includes('BOZZA DI COLLAUDO'));ok('PDF usa snapshot persistito e watermark')
+ const longData={...saved,dati:{...saved.dati,note:'Nota sintetica '.repeat(130)},calcolo:{...saved.calcolo,righe:Array.from({length:40},(_,i)=>({...saved.calcolo.righe[0],codice:'TEST-'+(i+1),descrizione:'Descrizione estesa della riga con dettagli commerciali '.repeat(3)}))}}
+ const longPdf=pdfBozza(longData,'Mandante sintetico A');assert.ok(longPdf.getNumberOfPages()>1);ok('PDF multipagina')
+ if(process.env.AGENZIAPRO_PDF_TEST){const out='.tmp/pdf-connected';mkdirSync(out,{recursive:true});writeFileSync(out+'/singolo.pdf',Buffer.from(pdf.output('arraybuffer')));writeFileSync(out+'/multipagina.pdf',Buffer.from(longPdf.output('arraybuffer')))}
  const retry=await check<BozzaSalvata>('retry idempotente',save(body),201)
  assert.equal(retry.numero,saved.numero)
  const open=await check<BozzaSalvata>('lettura bozza persistita',call(url('/'+saved.id)),200)

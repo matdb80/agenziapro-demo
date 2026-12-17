@@ -1,5 +1,13 @@
 # AgenziaPro — ripresa Codex, RC1 (16 dicembre 2026)
 
+> Aggiornamento 17 dicembre: il client connesso al collaudo ha ora una
+> panoramica e un order entry rinnovati, con PDF della revisione registrata,
+> comandi rapidi e storico contestuale. Vedi
+> [percorso dimostrativo](docs/demo-2026-12-18.md) e
+> [standard tastiera](docs/order-entry-tastiera.md).
+> Le informazioni sulla demo locale sottostanti descrivono il prototipo
+> precedente, non il servizio connesso a Neon.
+
 ## Avvio e verifiche
 
 Demo locale del gestionale per agenzie commerciali. Non è un sistema di

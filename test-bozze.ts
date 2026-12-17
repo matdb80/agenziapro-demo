@@ -1,3 +1,4 @@
+import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
 import {valuta,applicata,prezzo} from './src/lib/fasce'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -14,7 +15,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -210,6 +211,61 @@ try{
  assert.equal(edit.ordine_originale,'TEST-001')
  const arch=await check<{dati:{bozza_rev:number}[]}>('revisione visibile in archivio',call('/api/ordini?mandante='+ma+'&q=TEST-001'),200)
  assert.equal(arch.dati[0].bozza_rev,1)
+ assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
+ const ditte='/api/mandanti'
+ const listaDitte=async (user:string)=>((await (await call(ditte+'?bozze=1','GET',user)).json()) as {dati:Mandante[]}).dati
+ const iniziali=await listaDitte('editor')
+ assert.equal(iniziali.find(m=>m.id===ma)?.gestisci,true)
+ assert.equal(iniziali.find(m=>m.id===mc)?.gestisci,false)
+ assert.equal(iniziali.find(m=>m.id===ma)?.attiva,true)
+ assert.equal((await listaDitte('reader'))[0].gestisci,false);ok('permessi ditte distinti per mandante')
+ const datiM={...nuovaDitta(),nome:'Ditta esempio',email_ordini:'ordini@example.org',partita_iva:'01234567890',indirizzo:'Via Test 1',note:'Riservato'}
+ const creaDitta=(dati:unknown,user='editor')=>call(ditte,'POST',user,{dati,revisione:null})
+ const aggiornaDitta=(d:SchedaDitta,user='editor')=>call(ditte+'/'+d.id,'PUT',user,{dati:d.dati,revisione:d.revisione})
+ const esistente=await check<SchedaDitta>('scheda preesistente',call(ditte+'/'+ma),200)
+ assert.equal(esistente.dati.codice,'TEST-A')
+ await check('nessuna creazione anonima',creaDitta(datiM,''),401)
+ await check('lettore non crea ditte',creaDitta(datiM,'reader'),403)
+ await check('operatore senza gestione non crea',creaDitta(datiM,'limited'),403)
+ await check('scheda riservata ai gestori',call(ditte+'/'+ma,'GET','reader'),404)
+ await check('scheda altra agenzia non visibile',call(ditte+'/'+mb),404)
+ await check('ragione sociale obbligatoria',creaDitta({...datiM,nome:' '}),400)
+ await check('IVA obbligatoria',creaDitta({...datiM,partita_iva:''}),400)
+ await check('email ordini obbligatoria',creaDitta({...datiM,email_ordini:''}),400)
+ await check('PEC non valida',creaDitta({...datiM,pec:'pec'}),400)
+ await check('agenzia non impostabile dal client',creaDitta({...datiM,agenzia_id:b}),400)
+ const nuova=await check<{id:string;ditte:Mandante[]}>('salva nuova mandante e aggiorna selettore',creaDitta(datiM),201)
+ const m=nuova.ditte.find(x=>x.id===nuova.id)!
+ assert(m.gestisci&&m.bozze&&m.clienti&&m.articoli&&m.scrivi_clienti&&m.ordini&&m.fatture)
+ assert.equal(m.codice,'M0001')
+ assert(!(await listaDitte('reader')).some(x=>x.id===m.id))
+ assert(!(await listaDitte('other')).some(x=>x.id===m.id))
+ assert(!JSON.stringify(nuova.ditte).includes('Riservato'));ok('solo creatore abilitato, note non esposte nel selettore')
+ const empty=await check<{dati:unknown[]}>('archivio nuovo e vuoto',call('/api/clienti?mandante='+m.id),200)
+ assert.deepEqual(empty.dati,[])
+ const ripresa=await check<SchedaDitta>('recupero dati ditta',call(ditte+'/'+m.id),200)
+ assert.deepEqual(ripresa.dati,{...datiM,codice:m.codice})
+ await check('nessuna modifica tra agenzie',aggiornaDitta({...ripresa,id:mb}),403)
+ await check('nessuna modifica su altra ditta priva dei diritti',aggiornaDitta({...ripresa,id:mc}),403)
+ await check('codice esistente protetto',aggiornaDitta({...ripresa,dati:{...ripresa.dati,codice:'Z'}}),400)
+ await check('blocca IVA duplicata',creaDitta({...datiM,nome:'Beta'}),409)
+ await check('blocca nome duplicato',creaDitta({...datiM,nome:'ditta   ESEMPIO',partita_iva:'11234567890'}),409)
+ await check('blocca sigla duplicata',creaDitta({...datiM,codice:'test-a',nome:'Beta',partita_iva:'11234567890'}),409)
+ const nuova2=await check<{id:string;ditte:Mandante[]}>('sigla manuale',creaDitta({...datiM,codice:'de-2',nome:'Beta',partita_iva:'11234567890'}),201)
+ assert.equal(nuova2.ditte.find(x=>x.id===nuova2.id)?.codice,'DE-2')
+ const aggiornata={...esistente,dati:{...datiM,codice:'TEST-A',nome:'Alfa',attiva:false,partita_iva:'31234567890'}}
+ await check('rinomina e sospensione',aggiornaDitta(aggiornata),200)
+ await check('conflitto versione obsoleta',aggiornaDitta(aggiornata),409)
+ const sospesa=(await listaDitte('editor')).find(x=>x.id===ma)!
+ assert.equal(sospesa.nome,'Alfa');assert.equal(sospesa.bozze,false);assert.equal(sospesa.attiva,false)
+ await check('no nuove bozze su sospesa',calc(data()),403)
+ await check('storico ancora leggibile',call('/api/ordini?mandante='+ma),200)
+ await check('riattivazione',aggiornaDitta({...aggiornata,revisione:2,dati:{...aggiornata.dati,attiva:true}}),200)
+ await check('nuove bozze riammesse',calc(data()),200)
+ await assert.rejects(withIdentity('editor',tx=>tx.query("UPDATE agenzia.mandanti SET nome='X'"),true),e=>(e as {code:string}).code==='42501')
+ assert.equal((await db.query<{n:number}>("SELECT count(*)::int AS n FROM agenzia.audit WHERE azione LIKE 'mandante.%'")).rows[0].n,4);ok('audit ditte e scrittura diretta bloccata')
+ await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND mandante_id=$2 AND privilegio='ordini.sconto_manuale'",[u,ma])
+ await check('revoca disabilita modifica anche con scheda aperta',aggiornaDitta({...aggiornata,revisione:3}),403)
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

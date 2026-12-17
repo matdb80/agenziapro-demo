@@ -10,6 +10,8 @@ import OrderEntry from './OrderEntry'
 import Particolarita from './Particolarita'
 import Dashboard from './Dashboard'
 import {Mail,Tags,LayoutDashboard,ClipboardList,Archive,Users,Package,ShieldCheck,Building2,LogOut,ArrowRight} from 'lucide-react'
+import Mandanti from './Mandanti'
+import type {Mandante} from './lib/mandanti'
 import Archivio from './Archivio'
 import agendaLogo from './assets/agenda-originale.webp'
 import './connected.css'
@@ -22,7 +24,7 @@ function AgendaBrand() {
 
 const auth = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL as string)
 type Identity = { nome:string }
-type Mandante = { id:string; nome:string; ordini:boolean; fatture:boolean;clienti:boolean;articoli:boolean;scrivi_clienti:boolean;bozze:boolean;sconto_manuale:boolean }
+
 async function get<T>(path:string,init?:RequestInit):Promise<T> {
   const {data,error} = await auth.token()
   if (error || !data?.token) throw new Error('Sessione non disponibile. Accedi nuovamente.')
@@ -42,7 +44,7 @@ export default function Connected() {
   const [busy,setBusy] = useState(true)
   const [error,setError] = useState('')
   const [mandante,setMandante] = useState('')
-  const [section,setSection]=useState<'home'|'archivi'|'clienti'|'articoli'|'bozze'|'fasce'|'email'>('home')
+  const [section,setSection]=useState<'home'|'ditte'|'archivi'|'clienti'|'articoli'|'bozze'|'fasce'|'email'>('home')
   const [newOrder,setNewOrder]=useState(false)
   const [navigationLocked,setNavigationLocked]=useState(false)
   const corrente=useRef<Modifica|null>(null),[bozzeMail]=useState(()=>new Map<string,BozzaMail>())
@@ -82,6 +84,7 @@ export default function Connected() {
   const selected=mandanti.find(m=>m.id===mandante)
   const nav = [
     {id:'home' as const,label:'Panoramica',icon:LayoutDashboard,allowed:true},
+    {id:'ditte' as const,label:'Ditte mandanti',icon:Building2,allowed:true},
     {id:'bozze' as const,label:'Order entry',icon:ClipboardList,allowed:!!selected?.ordini},
     {id:'archivi' as const,label:'Ordini e fatture',icon:Archive,allowed:!!(selected?.ordini||selected?.fatture)},
     {id:'clienti' as const,label:'Clienti',icon:Users,allowed:!!selected?.clienti},
@@ -90,6 +93,9 @@ export default function Connected() {
     {id:'articoli' as const,label:'Catalogo articoli',icon:Package,allowed:!!selected?.articoli},
   ]
   function navigate(s:typeof section,newOrder=false){setNewOrder(newOrder);setSection(s)}
+  function seleziona(id:string){
+    setMandante(id);navigate('home');window.scrollTo(0,0)
+  }
   function vai(target:typeof section){
     ask(null);setNavigationLocked(false);navigate(target);reopen(n=>n+1)
   }
@@ -102,9 +108,13 @@ export default function Connected() {
   const google=()=>{setBusy(true);setError('');void auth.signIn.social({provider:'google',callbackURL:window.location.origin+'/'}).then(r=>{if(r.error)setError('Accesso Google non riuscito.');setBusy(false)}).catch(()=>{setError('Accesso Google non disponibile.');setBusy(false)})}
   if(!identity)return <main className="ap-login"><div className="ap-login-brand"><AgendaBrand/><div><h1>Gestionale per agenti plurimandatari</h1><p>Ordini, clienti, listini e mandanti.</p></div><div className="ap-login-foot">Ambiente dimostrativo · Accesso riservato</div></div><div className="ap-login-main"><form onSubmit={signIn} className="ap-login-form"><span className="ap-tag">COLLAUDO</span><h2>Bentornato</h2><p>Accedi al tuo spazio di lavoro riservato.</p>{error&&<div role="alert" className="ap-error">{error}</div>}<label className="ap-label">Email<input required type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="nome@azienda.it"/></label><label className="ap-label">Password<input required type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="La tua password"/></label><button disabled={busy} className="ap-primary">{busy?'Attendere…':'Accedi'} <ArrowRight size={17}/></button><button type="button" disabled={busy} onClick={google} className="ap-secondary">Accedi con Google</button><button type="button" disabled={busy} onClick={()=>void signOut()} className="ap-text-btn">Azzera sessione</button><p className="ap-muted">Accesso consentito esclusivamente agli account autorizzati.</p></form></div></main>
   return <main className="ap-shell">
-    {selected&&<RicercaRapida key={mandante} mandante={mandante} request={get} clienti={selected.clienti}/>} 
-    <aside className="ap-sidebar"><AgendaBrand/><div className="ap-nav-heading">AREA DI LAVORO</div><nav>{nav.map(({id,label,icon:Icon,allowed})=><button key={id} onClick={()=>menu(id)} disabled={busy||!allowed} className={section===id?'active':''} aria-current={section===id?'page':undefined}><Icon size={19}/><span>{label}</span></button>)}</nav><div className="ap-sidebar-bottom"><ShieldCheck size={18}/><div><strong>Collaudo protetto</strong><small>Dati riservati</small></div></div></aside>
-    <div className="ap-main"><header className="ap-top"><div className="ap-context"><Building2 size={20}/><label><small>MANDANTE ATTIVO</small><select aria-label="Mandante" disabled={busy||navigationLocked} value={mandante} onChange={e=>{setMandante(e.target.value);navigate('home')}}><option value="">Seleziona mandante</option>{mandanti.map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}</select></label></div><div className="ap-user"><span className="ap-tag ap-tag-green"><span className="ap-dot"/> Collaudo</span><div className="ap-avatar">{identity.nome.slice(0,2).toUpperCase()}</div><span className="ap-user-name">{identity.nome}</span><button aria-label="Esci" title="Esci" className="ap-icon-btn" disabled={busy||navigationLocked} onClick={()=>void signOut()}><LogOut size={18}/></button></div></header>
+    {(selected||section==='ditte')&&<RicercaRapida key={mandante} mandante={mandante} request={get} clienti={!!selected?.clienti&&section!=='ditte'}/>}
+    <aside className="ap-sidebar"><AgendaBrand/>
+      <div className="ap-mandante-attiva" role="status" aria-live="polite" aria-atomic="true">
+        {selected?<><span>Stai lavorando con la mandante</span>{' '}<strong>{selected.nome}</strong>{selected.attiva===false&&<small>Sospesa · Ordini in sola lettura</small>}</>:<span>Nessuna mandante selezionata</span>}
+      </div>
+      <nav>{nav.map(({id,label,icon:Icon,allowed})=><button key={id} aria-label={label} onClick={()=>menu(id)} disabled={busy||!allowed} className={section===id?'active':''} aria-current={section===id?'page':undefined}><Icon size={19}/><span>{id==='email'?<>Documentazione promozionale/<wbr/>commerciale</>:label}</span></button>)}</nav><div className="ap-sidebar-bottom"><ShieldCheck size={18}/><div><strong>Collaudo protetto</strong><small>Dati riservati</small></div></div></aside>
+    <div className="ap-main"><header className="ap-top"><div className="ap-context"><Building2 size={20}/><label><small>MANDANTE ATTIVA</small><select aria-label="Mandante" disabled={busy||navigationLocked} value={mandante} onChange={e=>seleziona(e.target.value)}><option value="">Seleziona mandante</option>{mandanti.map(m=><option key={m.id} value={m.id}>{m.nome}{m.attiva===false?' · Sospesa':''}</option>)}</select></label></div><div className="ap-user"><span className="ap-tag ap-tag-green"><span className="ap-dot"/> Collaudo</span><div className="ap-avatar">{identity.nome.slice(0,2).toUpperCase()}</div><span className="ap-user-name">{identity.nome}</span><button aria-label="Esci" title="Esci" className="ap-icon-btn" disabled={busy||navigationLocked} onClick={()=>void signOut()}><LogOut size={18}/></button></div></header>
     <Dialog open={!!leaving} onOpenChange={v=>{if(!v)ask(null)}}>
       <DialogContent className="ap-dialog">
         <DialogTitle>Stai uscendo dalla modifica di {leaving?.nome}, vuoi salvare?</DialogTitle>
@@ -117,7 +127,7 @@ export default function Connected() {
       </DialogContent>
     </Dialog>
     <Uscita.Provider value={corrente}><div key={view} className="ap-content">{error&&<div role="alert" className="ap-error">{error}</div>}
-    {!selected?<div className="ap-panel ap-empty"><Building2 size={35}/><h2>Seleziona una ditta mandante</h2><p>{mandanti.length?'Scegli il contesto di lavoro dal menu in alto.':'Nessun mandante abilitato.'}</p></div>:section==='home'?<Dashboard key={mandante} mandante={selected} user={identity.nome} request={get} onNavigate={navigate}/>:section==='email'?<Email archivioBozze={bozzeMail} ditte={mandanti.filter(m=>m.clienti)} key={mandante} mandante={mandante} nome={selected.nome} scrivi={selected.scrivi_clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:section==='fasce'?<Particolarita key={mandante} mandante={mandante} request={get} bloccaNavigazione={setNavigationLocked} scrivi={selected.scrivi_clienti&&selected.sconto_manuale}/>:section==='bozze'?<OrderEntry key={mandante+section} mandante={mandante} nomeMandante={selected.nome} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked} nuovo={newOrder}/>:section==='clienti'||section==='articoli'?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Anagrafiche</div><h1>{section==='clienti'?'Clienti':'Catalogo articoli'}</h1><p>{selected.nome}</p></div></div><div className="ap-legacy"><Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/></div></>:<Archivio bloccaNavigazione={setNavigationLocked} key={mandante} mandante={selected} request={get}/>}
+    {section==='ditte'?<Mandanti ditte={mandanti} scelta={mandante} request={get} bloccaNavigazione={setNavigationLocked} aggiorna={setMandanti} seleziona={seleziona}/>:!selected?<div className="ap-panel ap-empty"><Building2 size={35}/><h2>Seleziona una ditta mandante</h2><p>{mandanti.length?'Usa il selettore in alto o apri Ditte mandanti dal menu.':'Nessuna mandante abilitata.'}</p></div>:section==='home'?<Dashboard key={mandante} mandante={selected} user={identity.nome} request={get} onNavigate={navigate}/>:section==='email'?<Email archivioBozze={bozzeMail} ditte={mandanti.filter(m=>m.clienti)} key={mandante} mandante={mandante} nome={selected.nome} scrivi={selected.scrivi_clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:section==='fasce'?<Particolarita key={mandante} mandante={mandante} request={get} bloccaNavigazione={setNavigationLocked} scrivi={selected.scrivi_clienti&&selected.sconto_manuale}/>:section==='bozze'?<OrderEntry key={mandante+section} mandante={mandante} nomeMandante={selected.nome} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked} nuovo={newOrder}/>:section==='clienti'||section==='articoli'?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Anagrafiche</div><h1>{section==='clienti'?'Clienti':'Catalogo articoli'}</h1><p>{selected.nome}</p></div></div><div className="ap-legacy"><Anagrafiche key={mandante+section} mandante={mandante} tipo={section} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/></div></>:<Archivio bloccaNavigazione={setNavigationLocked} key={mandante} mandante={selected} request={get}/>}
     </div></Uscita.Provider><footer className="ap-footer">AgenziaPro · Collaudo · Nessun inoltro alla mandante</footer></div>
   </main>
 }

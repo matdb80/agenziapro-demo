@@ -1,3 +1,4 @@
+import {scritturaDitta} from '../src/lib/mandanti'
 import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
 import { createHash } from 'node:crypto'
@@ -38,6 +39,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
     const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
+    const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
+    const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
     const scheda = /^\/api\/clienti\/([^/]+)$/.exec(url.pathname)
     const clienti = url.pathname === '/api/clienti' || !!scheda
@@ -46,8 +49,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!aree.includes(url.pathname) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -61,11 +64,25 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const user = identity.rows[0]
         if (!user) return json({ error: 'Sessione non valida' }, 401)
         if (url.pathname === '/api/me') return json(user)
-        if (url.pathname === '/api/mandanti') {
-          if(url.searchParams.get('bozze')==='1'){
-            const result=await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli,agenzia.puo_compilare_bozza($1,m.id) AS bozze,agenzia.puo_leggere($1,m.id,'ordini.sconto_manuale') AS sconto_manuale FROM agenzia.mandanti_correnti() m ORDER BY nome,id",[user.agenzia_id])
-            return json({dati:result.rows})
+        if (url.pathname === '/api/mandanti'||ditta) {
+          const elenco=async ()=>(await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli,agenzia.puo_compilare_bozza($1,m.id) AS bozze,agenzia.puo_leggere($1,m.id,'ordini.sconto_manuale') AS sconto_manuale FROM agenzia.elenco_mandanti() m ORDER BY nome,id",[user.agenzia_id])).rows
+          if(ditta&&!uuid.test(ditta[1]))return json({error:'Identificativo non valido'},400)
+          if(scriviDitta){
+            if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return json({error:'Formato non valido'},415)
+            const parsed=scritturaDitta.safeParse(await request.json().catch(()=>null))
+            if(!parsed.success||!!ditta!==(parsed.data.revisione!==null))return json({error:'Verifica i dati della mandante e i campi obbligatori.'},400)
+            const {revisione,dati}=parsed.data
+            const result=await db.query('SELECT agenzia.salva_mandante($1,$2,$3::jsonb) AS id',[ditta?.[1]??null,revisione,JSON.stringify(dati)])
+            const id=result.rows[0].id
+            const ditte=await elenco()
+            if(!ditte.some(m=>m.id===id&&m.gestisci))throw new Error('Ditta non disponibile')
+            return json({id,ditte},ditta?200:201)
           }
+          if(ditta){
+            const r=await db.query('SELECT agenzia.scheda_mandante($1) AS scheda',[ditta[1]])
+            return r.rows[0]?.scheda?json(r.rows[0].scheda):json({error:'Mandante non disponibile.'},404)
+          }
+          if(url.searchParams.get('bozze')==='1')return json({dati:await elenco()})
           if(url.searchParams.get('anagrafiche')==='1'){
             const result=await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli FROM agenzia.mandanti_correnti() m ORDER BY nome,id",[user.agenzia_id])
             return json({dati:result.rows})
@@ -257,6 +274,11 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
+      if(code==='23505'&&scriviDitta){
+        const key=(e as {constraint?:string}).constraint
+        const campo=key==='mandanti_iva'?'Partita IVA':key==='mandanti_denominazione'?'Ragione sociale':'Codice mandante'
+        return json({error:campo+' già presente. Verifica le ditte registrate.'},409)
+      }
       if(code==='23505')return json({error:url.pathname.startsWith('/api/bozze')?'Identificativo bozza già utilizzato. Riapri la lista.':'Codice cliente già presente per questo mandante.'},409)
       if(code==='P0003')return json({error:'Manca il prezzo di listino per almeno un articolo nell’anno selezionato.'},400)
       if(code==='P0004')return json({error:'Condizioni commerciali incoerenti o sovrapposte: impossibile calcolare il prezzo.'},409)

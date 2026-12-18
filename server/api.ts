@@ -2,7 +2,7 @@ import {scritturaDitta} from '../src/lib/mandanti'
 import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
 import { createHash } from 'node:crypto'
-import { schemaSalvaCliente, campiCliente } from '../src/lib/anagrafiche'
+import { schemaSalvaCliente, campiCliente, salvaModalita } from '../src/lib/anagrafiche'
 import { schemaBozza, schemaSalvaBozza } from '../src/lib/bozze'
 
 export interface QueryResult {
@@ -38,6 +38,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
+    const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
     const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
@@ -49,8 +50,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = (pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -193,12 +194,16 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             ORDER BY aggiornato_il DESC,id LIMIT $3 OFFSET $4`,[mandante,term,+limit+1,+offset])
           return json({dati:r.rows.slice(0,+limit),altre:r.rows.length>+limit})
         }
-        if (clienti || articoli) {
-          const permission = clienti ? 'clienti.leggi' : 'articoli.leggi'
+        if (clienti || articoli || pagamenti) {
+          const permission = clienti || pagamenti ? 'clienti.leggi' : 'articoli.leggi'
           const allowed = await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito',[user.agenzia_id,mandante,permission])
           if (!allowed.rows[0]?.consentito) return json({error:'Accesso negato'},403)
           if(scheda && !uuid.test(scheda[1])) return json({error:'Identificativo non valido'},400)
-          const columns = 'id,revisione,attivo,email_referenti,'+campiCliente.map(([key])=>key).join(',')
+          const elencoPagamenti=async()=> (await db.query(
+            'SELECT id,descrizione,attiva,revisione FROM agenzia.modalita_pagamento WHERE mandante_id=$1 AND agenzia_id=$2 ORDER BY attiva DESC,lower(descrizione),id',
+            [mandante,user.agenzia_id])).rows
+          if(pagamenti&&!write)return json({dati:await elencoPagamenti()})
+          const columns = "id,revisione,attivo,email_referenti,porto,coalesce(sopra_euro::text,'') AS sopra_euro,"+campiCliente.map(([key])=>key).join(',')
           if(write) {
             const allowed=await db.query('SELECT agenzia.puo_leggere($1,$2,$3) AS consentito',[user.agenzia_id,mandante,'clienti.scrivi'])
             if(!allowed.rows[0]?.consentito)return json({error:'Modifica non autorizzata'},403)
@@ -207,6 +212,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             if(raw.length>16000)return json({error:'Richiesta troppo grande'},413)
             let parsed:unknown
             try{parsed=JSON.parse(raw)}catch{return json({error:'Dati non validi'},400)}
+            if(pagamenti){
+              const dati=salvaModalita.safeParse(parsed)
+              if(!dati.success)return json({error:'Controlla la descrizione della modalità di pagamento.'},400)
+              const {id,revisione,descrizione,attiva}=dati.data
+              const saved=await db.query('SELECT agenzia.salva_modalita($1,$2,$3,$4,$5) AS id',[mandante,id,revisione,descrizione,attiva])
+              return json({id:saved.rows[0].id,dati:await elencoPagamenti()},id?200:201)
+            }
             const result=schemaSalvaCliente.safeParse(parsed)
             if(!result.success)return json({error:'Controlla i campi obbligatori, i limiti e il formato email.'},400)
             if(!!scheda !== (result.data.revisione!==null))return json({error:'Revisione non valida'},400)
@@ -274,6 +286,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
+      if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)
+      if(code==='P0012')return json({error:'Modalità di pagamento non disponibile. Riapri l’elenco e scegli una modalità attiva.'},409)
       if(code==='23505'&&scriviDitta){
         const key=(e as {constraint?:string}).constraint
         const campo=key==='mandanti_iva'?'Partita IVA':key==='mandanti_denominazione'?'Ragione sociale':'Codice mandante'

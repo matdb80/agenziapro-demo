@@ -2,7 +2,8 @@ import {useUscita} from './lib/uscita'
 import {MapPinned} from 'lucide-react'
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
 import {z} from 'zod'
-import type {Contatto} from './lib/anagrafiche'
+import {tipiPorto,type Contatto,type Porto,type Modalita} from './lib/anagrafiche'
+import Pagamenti from './Pagamenti'
 import {Registro} from './Email'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiCliente } from './lib/anagrafiche'
@@ -64,9 +65,25 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
     setBusy(true);setError('');setMessage('')
     try{
       const {id:identifier,revisione,...dati}=await request<Cliente>(url(id))
-      setEditing({id:identifier,revisione,dati})
+      setEditing({id:identifier,revisione,dati:{...dati,sopra_euro:dati.sopra_euro?.replace('.',',')??''}})
     }catch(e){showError(e)}finally{setBusy(false)}
   }
+  const [modalita,setModalita]=useState<Modalita[]>([])
+  const [gestione,setGestione]=useState(false)
+  const [erroreElenco,setErroreElenco]=useState(false)
+  const clienteAperto=!!editing
+  useEffect(()=>{
+    if(!clienteAperto||gestione)return
+    let attivo=true
+    void request<{dati:Modalita[]}>('/api/pagamenti?mandante='+encodeURIComponent(mandante))
+      .then(r=>{if(attivo){setModalita(r.dati);setErroreElenco(false)}})
+      .catch(()=>{if(attivo)setErroreElenco(true)})
+    return ()=>{attivo=false}
+  },[clienteAperto,gestione,request,mandante])
+  function pagamento(v:string){
+    setEditing(prev=>prev&&({...prev,dati:{...prev.dati,pagamento:v}}))
+  }
+  const disponibili=modalita.filter(x=>x.attiva)
   const [book,showBook]=useState<Contatto[]|null>(null)
   const [bookError,invalid]=useState('')
   function rubrica(add:boolean){
@@ -91,7 +108,7 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
     e?.preventDefault();if(!editing||busy||!scrivi)return
     if(!editing.dati.ragione_sociale.trim()||!editing.dati.partita_iva.trim()){setError('Ragione sociale e partita IVA sono obbligatorie.');return}
     const result=schemaCliente.safeParse(editing.dati)
-    if(!result.success){setError(result.error.issues.find(i=>i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica ragione sociale, partita IVA, email e lunghezza dei campi.');return}
+    if(!result.success){setError(result.error.issues.find(i=>i.path[0]==='sopra_euro'||i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica ragione sociale, partita IVA, email e lunghezza dei campi.');return}
     setBusy(true);setError('');setMessage('')
     try{
       const saved=await request<{id:string;codice_cliente:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione})})
@@ -106,12 +123,14 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   const actions=editing&&<div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
   const pager=loaded&&<div className="flex gap-2"><button className={secondary} disabled={busy||!offset} onClick={()=>void search(lastQuery,Math.max(0,offset-50))}>Precedente</button><button className={secondary} disabled={busy||!more} onClick={()=>void search(lastQuery,offset+50)}>Successiva</button></div>
   const buttons=<><button type="button" data-f2="search" disabled={busy} className={btn} onClick={()=>{if(!document.activeElement?.closest('form'))searchRef.current?.focus();void search()}}>Cerca · F2</button>
-        {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}</>
+        {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}
+        {tipo==='clienti'&&<button type="button" className={secondary} disabled={busy} onClick={()=>setGestione(true)}>Modalità di pagamento</button>}</>
   return <section className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
     <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca anche con una parte del codice, della descrizione o della famiglia.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
+    {gestione&&<Pagamenti mandante={mandante} scrivi={scrivi} request={request} elenco={modalita} aggiorna={setModalita} chiudi={()=>setGestione(false)} scegli={editing&&scrivi?pagamento:undefined}/>}
     {editing?<form onSubmit={save} className="space-y-4">
       <h3 className="font-semibold">{editing.id?'Scheda cliente':'Nuovo cliente'}</h3>
       {actions}
@@ -137,7 +156,7 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
         </DialogContent>
       </Dialog>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-        {campiCliente.filter(([key])=>key!=='referente').map(([key,label,max])=><div key={key} className={key==='note'?'sm:col-span-2':''}><label className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
+        {campiCliente.filter(([key])=>key!=='referente'&&key!=='pagamento').map(([key,label,max])=><div key={key} className={key==='note'?'sm:col-span-2':''}><label className={'text-sm '+(key==='note'?'sm:col-span-2':'')}>
           {label}{(key==='partita_iva'||key==='ragione_sociale')?' *':''}
           {key==='note'?<textarea disabled={!scrivi} rows={3} maxLength={max} className="mt-1 w-full rounded border p-2" value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})}/>:<input disabled={!scrivi} readOnly={key==='codice_cliente'} placeholder={key==='codice_cliente'?'Automatico al salvataggio':undefined} required={key==='partita_iva'||key==='ragione_sociale'} type={key==='email'?'email':'text'} maxLength={max} value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})} className="mt-1 w-full rounded border p-2"/>}
         </label>
@@ -151,6 +170,39 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
         </div>}</div>)}
         <label className="flex items-center gap-2"><input disabled={!scrivi} type="checkbox" checked={editing.dati.attivo} onChange={e=>setEditing({...editing,dati:{...editing.dati,attivo:e.target.checked}})}/>Cliente attivo</label>
       </fieldset>
+      <fieldset disabled={busy} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <legend className="px-2 font-semibold">Condizioni commerciali</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-3">
+            <label className="ap-label">Porto
+              <select name="porto" disabled={!scrivi} value={editing.dati.porto} onChange={e=>{
+                const porto=e.target.value as Porto
+                setEditing({...editing,dati:{...editing.dati,porto,sopra_euro:porto==='Franco'?editing.dati.sopra_euro:''}})
+              }}>
+                <option value="">Non indicato</option>
+                {tipiPorto.map(v=><option key={v}>{v}</option>)}
+              </select>
+            </label>
+            {editing.dati.porto==='Franco'&&<div>
+              <label className="ap-label">sopra Euro
+                <input name="sopra_euro" aria-describedby="soglia-info" placeholder="Es. 250,00" inputMode="decimal" disabled={!scrivi} maxLength={18} value={editing.dati.sopra_euro} onChange={e=>setEditing({...editing,dati:{...editing.dati,sopra_euro:e.target.value}})}/>
+              </label>
+              <small id="soglia-info">Lascia vuoto per il porto franco senza soglia.</small>
+            </div>}
+          </div>
+          <div className="min-w-0 space-y-3">
+            <label className="ap-label">Pagamento
+              <select name="pagamento" disabled={!scrivi} value={editing.dati.pagamento} onChange={e=>pagamento(e.target.value)}>
+                <option value="">Non indicato</option>
+                {editing.dati.pagamento&&!disponibili.some(x=>x.descrizione===editing.dati.pagamento)&&<option value={editing.dati.pagamento}>{editing.dati.pagamento} (già registrato)</option>}
+                {disponibili.map(x=><option key={x.id} value={x.descrizione}>{x.descrizione}</option>)}
+              </select>
+            </label>
+            {erroreElenco&&<p role="alert" className="ap-error">Elenco non disponibile. Riapri le modalità per riprovare.</p>}
+            <button type="button" className="ap-secondary" onClick={()=>setGestione(true)}>{scrivi?'Gestisci modalità di pagamento':'Modalità di pagamento'}</button>
+          </div>
+        </div>
+      </fieldset>
       {actions}
     </form>:<>
       <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void search()}}>
@@ -160,7 +212,14 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
       </form>
       {pager}
       {busy&&<p>Caricamento…</p>}{loaded&&!rows.length&&<p>Nessun risultato.</p>}
-      {rows.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{(tipo==='clienti'?['Codice','Ragione sociale','Città','Stato','']:['Codice','Descrizione','Famiglia']).map((h,i)=><th key={i} className="p-2">{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id} className="border-t">{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td><td><button className="underline" disabled={busy} onClick={()=>void open(r.id)}>Scheda</button></td></>:<><td className="p-2">{r.codice}</td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
+      {rows.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{(tipo==='clienti'?['Codice','Ragione sociale','Città','Stato']:['Codice','Descrizione','Famiglia']).map((h,i)=><th key={i} className="p-2">{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id} {...('codice_cliente' in r ? {
+        className:'border-t cursor-pointer hover:bg-sky-50 focus-visible:bg-sky-50',
+        tabIndex:busy?-1:0, 'aria-label':'Apri cliente '+r.ragione_sociale,
+        onClick:()=>{if(!busy)void open(r.id)},
+        onKeyDown:(e:React.KeyboardEvent<HTMLTableRowElement>)=>{
+          if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!busy&&!e.repeat)void open(r.id)}
+        },
+      }:{className:'border-t'})}>{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td></>:<><td className="p-2">{r.codice}</td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
       {pager}{loaded&&<div className="ap-actions">{buttons}</div>}
     </>}
   </section>

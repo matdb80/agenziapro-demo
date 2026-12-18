@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
 import {createApi,type WithIdentity} from './server/api'
-import {vuotoCliente} from './src/lib/anagrafiche'
+import {vuotoCliente,type Cliente} from './src/lib/anagrafiche'
 
 const db=new PGlite()
 const id=(n:number)=>'22222222-2222-4222-8222-'+String(n).padStart(12,'0')
@@ -12,6 +12,8 @@ let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
   for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql','db/migrations/010_codici_cliente.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+  await db.query("UPDATE agenzia.clienti_mandanti SET pagamento='Termine storico' WHERE id=$1",[cma])
+  await db.exec(await readFile(new URL('./db/migrations/012_condizioni_clienti.sql',import.meta.url),'utf8'))
   await db.query("INSERT INTO agenzia.mandanti(id,agenzia_id,codice,nome) VALUES ($1,$2,'TEST-C','Mandante C')",[mc,a])
   await db.query("INSERT INTO agenzia.clienti_mandanti(agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES ($1,$2,$3,'0001','Condiviso C')",[a,mc,ca])
   await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other')",[u,a,reader,other,b])
@@ -86,6 +88,46 @@ try{
   assert.deepEqual(Reflect.get(dopo,'email_referenti'),contatti.slice(1))
   const next=await check('progressivo automatico anche dopo disattivazione',call(cli(),'POST','editor',{dati:{...data,codice_cliente:undefined},revisione:null}),201)
   assert.equal(next.codice_cliente,'0003')
+  const pag='/api/pagamenti?mandante='+ma
+  const modalita={id:null,revisione:null,descrizione:'Bonifico 60 gg',attiva:true}
+  const create=(dati:typeof data)=>call(cli(),'POST','editor',{dati,revisione:null})
+  const modalitaList=await check('anagrafica comprende le scelte iniziali e lo storico',call(pag),200)
+  assert.deepEqual(modalitaList.dati.map(m=>m.descrizione).sort(),['Anticipato','Merce pronta','Ri.Ba 30gg fine mese','Termine storico'])
+  assert.equal((await db.query('SELECT id FROM agenzia.modalita_pagamento WHERE mandante_id=$1',[mc])).rows.length,3)
+  await check('pagamenti: lettura senza scrittura',call(pag,'GET','reader'),200)
+  await check('pagamenti: modifica vietata al lettore',call(pag,'POST','reader',modalita),403)
+  await check('pagamenti: mandante non autorizzata',call(pag.replace(ma,mc)),403)
+  await check('pagamenti: altra agenzia',call(pag,'GET','other'),403)
+  await check('pagamenti: nessun accesso anonimo',call(pag,'GET',''),401)
+  const pm=await check('nuova modalità',call(pag,'POST','editor',modalita),201)
+  await check('duplicato con spazi e maiuscole',call(pag,'POST','editor',{...modalita,descrizione:' BONIFICO    60 GG '}),409)
+  await check('modalità senza nome',call(pag,'POST','editor',{...modalita,descrizione:'  '}),400)
+  const rev={...modalita,id:pm.id,revisione:1,attiva:false}
+  await check('id pagamento di altra agenzia',call(pag.replace(ma,mb),'POST','other',rev),404)
+  const franco={...data,porto:'Franco' as const,sopra_euro:'1.250,75',pagamento:modalita.descrizione}
+  const prova=await check('porto franco e pagamento personalizzato',create(franco),201)
+  const scheda=()=>call(cli(ma,prova.id)).then(r=>r.json() as Promise<Cliente>)
+  const registrata=await scheda()
+  assert.equal(registrata.sopra_euro,'1250.75');assert.equal(registrata.porto,'Franco');assert.equal(registrata.pagamento,modalita.descrizione)
+  await check('disattivazione',call(pag,'POST','editor',rev),200)
+  await check('revisione superata del pagamento',call(pag,'POST','editor',rev),409)
+  await check('non si assegna una modalità disattivata',create(franco),409)
+  await check('nessun testo libero fuori catalogo',create({...data,pagamento:'X'}),409)
+  await check('modalità storica mantenuta senza i nuovi campi',call(cli(ma,prova.id),'PUT','editor',{dati:{...franco,porto:undefined,sopra_euro:undefined},revisione:1}),200)
+  assert.equal((await scheda()).sopra_euro,'1250.75')
+  await check('aggiornamento della descrizione e riattivazione',call(pag,'POST','editor',{...rev,revisione:2,attiva:true,descrizione:'Bonifico a 60 gg'}),200)
+  assert.equal((await scheda()).pagamento,modalita.descrizione)
+  await check('porto senza soglia e pagamento attivo',call(cli(ma,prova.id),'PUT','editor',{dati:{...data,porto:'Addebito in fattura',pagamento:'Anticipato'},revisione:2}),200)
+  assert.equal((await scheda()).sopra_euro,'')
+  await check('porto assegnato',create({...data,porto:'Assegnato'}),201)
+  await check('porto franco incondizionato',create({...data,porto:'Franco'}),201)
+  await check('porto errato',call(cli(),'POST','editor',{dati:{...data,porto:'Franco? '},revisione:null}),400)
+  await check('soglia non per assegnato',create({...data,porto:'Assegnato',sopra_euro:'150'}),400)
+  for(const s of ['-1','1,234','12.345','abc','1234567890123','1.2,3'])await check('soglia non valida '+s,create({...data,porto:'Franco',sopra_euro:s}),400)
+  await assert.rejects(withIdentity('editor',tx=>tx.query("UPDATE agenzia.modalita_pagamento SET attiva=false")),e=>(e as {code:string}).code==='42501')
+  await assert.rejects(withIdentity('reader',tx=>tx.query("SELECT agenzia.salva_modalita($1,NULL,NULL,'Nuovo',true)",[ma])),e=>(e as {code:string}).code==='42501')
+  assert.equal((await withIdentity('editor',tx=>tx.query('SELECT id FROM agenzia.modalita_pagamento WHERE mandante_id<>$1',[ma]))).rows.length,0)
+  assert.equal((await db.query("SELECT id FROM agenzia.audit WHERE azione LIKE 'pagamento.%'")).rows.length,3)
   await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND privilegio='clienti.scrivi'",[u])
   await check('revoca scrittura immediata',call(cli(),'POST','editor',{dati:data,revisione:null}),403)
   console.log('ANAGRAFICHE: '+checks+' controlli superati')

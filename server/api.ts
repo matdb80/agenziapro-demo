@@ -122,11 +122,18 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const cliente=url.searchParams.get('cliente')??'',articolo=url.searchParams.get('articolo')??''
           const ambito=url.searchParams.get('ambito')??'cliente', confronto=url.searchParams.get('confronto')??'articolo'
           if(!uuid.test(cliente)||!uuid.test(articolo)||!['cliente','mandante'].includes(ambito)||!['articolo','famiglia'].includes(confronto))return json({error:'Parametri non validi'},400)
-          const allowed=await db.query("SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AND agenzia.puo_leggere($1,$2,'articoli.leggi') AS consentito",[user.agenzia_id,mandante])
+          const periodo=url.searchParams.get('periodo')
+          const vendite=periodo==='24m'
+          if(periodo!==null&&(!vendite||ambito!=='cliente'||confronto!=='articolo'))return json({error:'Periodo o ambito non valido'},400)
+          // La data di consultazione è quella italiana, anche se la bozza è retrodatata.
+          const allowed=await db.query(`SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AND agenzia.puo_leggere($1,$2,'articoli.leggi') AS consentito,
+            to_char(oggi - interval '24 months','YYYY-MM-DD') AS dal, to_char(oggi,'YYYY-MM-DD') AS al
+            FROM (SELECT (current_timestamp AT TIME ZONE 'Europe/Rome')::date AS oggi) calendario`,[user.agenzia_id,mandante])
           if(!allowed.rows[0]?.consentito)return json({error:'Accesso negato'},403)
+          const {dal,al}=allowed.rows[0]
           // RLS su ordini, righe e articoli. Fallback sul codice storico solo
           // quando l'importazione non ha ancora valorizzato l'articolo_id.
-          const result=await db.query(`SELECT o.numero,o.data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo,
+          const result=await db.query(`SELECT o.numero,to_char(o.data_ordine,'YYYY-MM-DD') AS data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo,
             r.codice_snapshot,r.descrizione_snapshot,r.listino_unitario,r.sconti_sequenza,c.ragione_sociale AS cliente_nome
             FROM agenzia.ordini o JOIN agenzia.righe_ordine r ON r.ordine_id=o.id
             JOIN agenzia.articoli a ON a.agenzia_id=o.agenzia_id AND a.mandante_id=o.mandante_id AND a.id=$3
@@ -134,9 +141,11 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
               AND (r.articolo_id=h.id OR (r.articolo_id IS NULL AND r.codice_snapshot=h.codice))
             LEFT JOIN agenzia.clienti_mandanti c ON c.id=o.cliente_mandante_id AND c.agenzia_id=o.agenzia_id AND c.mandante_id=o.mandante_id
             WHERE o.mandante_id=$1 AND ($6='mandante' OR o.cliente_mandante_id=$2)
+              AND ($8::date IS NULL OR (o.data_ordine BETWEEN $8::date AND $9::date
+                AND o.stato IN ('inoltrato','storico_non_classificato')))
               AND (($7='articolo' AND h.id=a.id) OR ($7='famiglia' AND nullif(btrim(a.famiglia),'') IS NOT NULL AND h.famiglia=a.famiglia AND h.id<>a.id))
-            ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto])
-          return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit})
+            ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null])
+          return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,...(vendite?{dal,al}:{})})
         }
         if(url.pathname==='/api/listini-articolo'){
           const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')

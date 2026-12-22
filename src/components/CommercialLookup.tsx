@@ -14,12 +14,54 @@ function useRead<T>(request:Request,path:string){
  return state.path===path?state:{path}
 }
 function Loading({error}:{error?:string}){return error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Caricamento…</p>}
+type SalesPage={dati:(Hist & {stato:string})[];altre:boolean;dal:string;al:string}
+type SalesProps={request:Request;q:string;cliente:string;articolo:string;attuale?:{netto:number;um:string}}
+const formatPrice=(value:string|number)=>Number(value).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:6})
+
+export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesProps){
+ const [offset,setOffset]=useState(0)
+ const path='/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&periodo=24m&offset='+offset
+ const {data,error}=useRead<SalesPage>(request,path)
+ if(!data)return <><Loading error={error}/>{!!offset&&error&&<button type="button" className="ap-secondary" onClick={()=>setOffset(0)}>Prima pagina</button>}</>
+ const archivio=data.dati.some(h=>h.stato==='storico_non_classificato')
+ return <>
+  <div className="ap-sales-period">
+   <span>Ordini dal {dateIt(data.dal)} al {dateIt(data.al)}</span>
+   {attuale&&<span>Netto in bozza <strong>{formatPrice(attuale.netto)} € / {attuale.um}</strong></span>}
+  </div>
+  {!data.dati.length?<p role="status">Nessun ordine di questo articolo per il cliente nel periodo selezionato.</p>:
+   <div className="ap-scroll ap-sales-scroll">
+    <table className="ap-table ap-sales" aria-label="Ordini del cliente per questo articolo negli ultimi 24 mesi">
+     <thead><tr><th>Data / ordine</th><th>Quantità</th><th>Listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th>{attuale&&<th>Variazione</th>}</tr></thead>
+     <tbody>{data.dati.map((h,i)=><tr key={offset+i}>
+      <td><strong>{dateIt(h.data_ordine)}</strong><small className="ap-muted block">{h.numero}{h.stato==='storico_non_classificato'?' · Archivio':''}</small></td>
+      <td data-label="Quantità">{Number(h.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {h.um}</td>
+      <td data-label="Listino" className="ap-num">{formatPrice(h.listino_unitario)} {h.valuta}</td>
+      <td data-label="Sconti">{scontiStorici(h.sconti_sequenza)}</td>
+      <td data-label="Netto unitario" className="ap-num"><strong>{formatPrice(h.netto_unitario)} {h.valuta}</strong></td>
+      <td data-label="Importo" className="ap-num">{decimal(h.importo)} {h.valuta}</td>
+      {attuale&&<td data-label="Variazione" className="ap-num">{variazione(attuale,h)}</td>}
+     </tr>)}</tbody>
+    </table>
+   </div>}
+  {(offset>0||data.altre)&&<div className="ap-actions">
+   <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>setOffset(offset-50)}>Precedente</button>
+   <span>Pagina {offset/50+1}</span>
+   <button type="button" className="ap-secondary" disabled={!data.altre} onClick={()=>setOffset(offset+50)}>Successiva</button>
+  </div>}
+  {!!data.dati.length&&<small className="ap-muted">
+   {archivio?'Le righe “Archivio” provengono da ordini con stato da verificare. ':''}
+   {attuale?'La variazione confronta il netto in bozza con quello storico a parità di valuta e unità di misura.':''}
+  </small>}
+ </>
+}
+
 export function ArticleHistory({request,q,cliente,articolo,attuale}:{attuale?:{netto:number;um:string};request:Request;q:string;cliente:string;articolo:string}){
  const [ambito,setAmbito]=useState('cliente'),[confronto,setConfronto]=useState('articolo'),[offset,setOffset]=useState(0)
  const {data,error}=useRead<{dati:Hist[];altre:boolean}>(request,'/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&ambito='+ambito+'&confronto='+confronto+'&offset='+offset)
  const pages=data&&<div className="ap-actions"><button className="ap-secondary" disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Precedente</button><button className="ap-secondary" disabled={!data.altre} onClick={()=>setOffset(offset+50)}>Successiva</button></div>
  return <><div className="ap-consult-filters"><fieldset><legend>Ambito</legend>{[['cliente','Cliente attuale'],['mandante','Tutti i clienti del mandante']].map(([v,t])=><button key={v} className={ambito===v?'ap-primary':'ap-secondary'} aria-pressed={ambito===v} onClick={()=>{setAmbito(v);setOffset(0)}}>{t}</button>)}</fieldset><fieldset><legend>Confronto</legend>{[['articolo','Stesso articolo'],['famiglia','Altri articoli della famiglia']].map(([v,t])=><button key={v} className={confronto===v?'ap-primary':'ap-secondary'} aria-pressed={confronto===v} onClick={()=>{setConfronto(v);setOffset(0)}}>{t}</button>)}</fieldset></div>
- {!data?<Loading error={error}/>:<>{pages}{!data.dati.length?<p>Nessun ordine storico corrispondente. Il confronto per famiglia richiede una famiglia associata a catalogo.</p>:<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Data / ordine','Articolo',...(ambito==='mandante'?['Cliente']:[]),'Q.tà','Listino','Sconti','Netto unit.','Importo storico',...(confronto==='articolo'&&attuale?['Variazione']:[])].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.dati.map((h,i)=><tr key={i}><td>{dateIt(h.data_ordine)}<small className="ap-muted block">{h.numero}</small></td><td><strong>{h.codice_snapshot}</strong><small className="ap-muted block">{h.descrizione_snapshot}</small></td>{ambito==='mandante'&&<td>{h.cliente_nome??'—'}</td>}<td>{Number(h.quantita)} {h.um}</td><td className="ap-num">{decimal(h.listino_unitario,3)}</td><td>{scontiStorici(h.sconti_sequenza)}</td><td className="ap-num">{Number(h.netto_unitario).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:6})} {h.valuta}</td>
+ {!data?<Loading error={error}/>:<>{pages}{!data.dati.length?<p>Nessun ordine storico corrispondente. Il confronto per famiglia richiede una famiglia associata a catalogo.</p>:<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Data / ordine','Articolo',...(ambito==='mandante'?['Cliente']:[]),'Q.tà','Listino','Sconti','Netto unit.','Importo storico',...(confronto==='articolo'&&attuale?['Variazione']:[])].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.dati.map((h,i)=><tr key={i}><td>{dateIt(h.data_ordine)}<small className="ap-muted block">{h.numero}</small></td><td><strong>{h.codice_snapshot}</strong><small className="ap-muted block">{h.descrizione_snapshot}</small></td>{ambito==='mandante'&&<td>{h.cliente_nome??'—'}</td>}<td>{Number(h.quantita)} {h.um}</td><td className="ap-num">{decimal(h.listino_unitario,3)}</td><td>{scontiStorici(h.sconti_sequenza)}</td><td className="ap-num">{formatPrice(h.netto_unitario)} {h.valuta}</td>
  <td className="ap-num">{decimal(h.importo)} {h.valuta}</td>
  {confronto==='articolo'&&attuale&&<td className="ap-num">{variazione(attuale,h)}</td>}</tr>)}</tbody></table></div>}{pages}</>}
  <small className="ap-muted">{attuale&&confronto==='articolo'?'Variazione del netto della bozza ('+decimal(attuale.netto,3)+' € / '+attuale.um+') rispetto al netto storico, a parità di valuta e unità di misura. ':''}Importi originali. Escluse le nuove bozze.</small></>

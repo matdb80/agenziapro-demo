@@ -304,5 +304,43 @@ try{
  await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND mandante_id=$2 AND privilegio='ordini.sconto_manuale'",[u,ma])
  await check('revoca disabilita modifica anche con scheda aperta',aggiornaDitta({...aggiornata,revisione:3}),403)
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
+ // Dati relativi alla data italiana del server, indipendenti dalla data delle fixture.
+ await db.query("INSERT INTO agenzia.articoli(id,agenzia_id,mandante_id,codice,descrizione) VALUES ($1,$2,$3,'PROVA-24-A','Test storico')",[id(993),a,ma])
+ const vendite=hist.replace(id(81),id(993))+'&periodo=24m'
+ type PaginaVendite={dal:string;al:string;altre:boolean;dati:{numero:string;data_ordine:string;netto_unitario:string}[]}
+ await check('storico rapido riservato',call(vendite,'GET',''),401)
+ await check('storico rapido richiede il catalogo',call(vendite,'GET','reader'),403)
+ await check('storico rapido di altra mandante negato',call(vendite.replace(ma,mb)),403)
+ for(const filtro of ['&ambito=mandante','&confronto=famiglia'])await check('storico rapido non estendibile '+filtro,call(vendite+filtro),400)
+ await check('periodo non valido',call(hist+'&periodo=12m'),400)
+ await db.query("INSERT INTO agenzia.clienti VALUES ($1,$2,'Prova storico')",[id(991),a])
+ await db.query("INSERT INTO agenzia.clienti_mandanti(id,agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES ($1,$2,$3,$4,'PROVA-24','Prova storico')",[id(992),a,ma,id(991)])
+ await db.query(`WITH giorni AS (
+    SELECT (now() AT TIME ZONE 'Europe/Rome')::date AS oggi
+   ), limiti AS (
+    SELECT oggi,(oggi-interval '2 years')::date AS inizio FROM giorni
+   ), documenti AS (
+    INSERT INTO agenzia.ordini(agenzia_id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile)
+    SELECT $1,$2,cliente,numero,giorno,stato,'EUR',12 FROM limiti,
+     LATERAL (VALUES
+      ($3::uuid,'OGGI',oggi,'inoltrato'),($3,'LIMITE',inizio,'storico_non_classificato'),
+      ($3,'VECCHIO',inizio-1,'inoltrato'),($3,'FUTURO',oggi+1,'inoltrato'),
+      ($3,'BOZZA',oggi,'bozza'),($3,'ATTESA',oggi,'da_inoltrare'),($4::uuid,'ALTRO',oggi,'inoltrato')
+     ) AS casi(cliente,numero,giorno,stato)
+    RETURNING id,numero
+   )
+   INSERT INTO agenzia.righe_ordine(agenzia_id,mandante_id,ordine_id,articolo_id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,netto_unitario,importo)
+    SELECT $1,$2,id,CASE WHEN numero='LIMITE' THEN NULL ELSE $5::uuid END,1,'PROVA-24-A','Test storico',2,'pz',8,6,12 FROM documenti`,[a,ma,id(41),id(992),id(993)])
+ const prima24=await check<PaginaVendite>('oggi incluso e limiti applicati prima della paginazione',call(vendite+'&limit=1'),200)
+ assert.equal(prima24.altre,true);assert.equal(prima24.dati[0].numero,'OGGI');assert.equal(prima24.dati[0].data_ordine,prima24.al)
+ const seconda24=await check<PaginaVendite>('limite di 24 mesi incluso e codice storico senza ID',call(vendite+'&limit=1&offset=1'),200)
+ assert.equal(seconda24.altre,false);assert.equal(seconda24.dati[0].numero,'LIMITE');assert.equal(seconda24.dati[0].data_ordine,prima24.dal)
+ assert.equal(Number(seconda24.dati[0].netto_unitario),6)
+ const clienti24=await check<PaginaVendite>('altro cliente della stessa mandante isolato',call(vendite.replace(id(41),id(992))),200)
+ assert.deepEqual(clienti24.dati.map(r=>r.numero),['ALTRO'])
+ const vuota24=await check<PaginaVendite>('nessuna vendita di altro articolo',call(vendite.replace(id(41),id(992)).replace(id(993),id(82))),200)
+ assert.deepEqual(vuota24.dati,[])
+ const completa=await check<PaginaVendite>('consultazione estesa mantiene lo storico precedente ai 24 mesi',call(vendite.replace('&periodo=24m','')),200)
+ assert.ok(completa.dati.some(r=>r.numero==='VECCHIO'))
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

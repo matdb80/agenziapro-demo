@@ -200,3 +200,28 @@
  .ap-ditta-row{padding:14px 12px;gap:10px}
  .ap-ditte .ap-actions>button{flex:auto}
 }
+
+/* Accesso allo storico del cliente dalla riga ordine. */
+.ap-line-article{display:flex;align-items:flex-start;gap:8px}
+.ap-line-article .ap-line-name{min-width:0;overflow-wrap:anywhere}
+.ap-lines .ap-line-history{flex:0 0 34px;border:1px solid #bfd4e0;background:#f5fbff;color:var(--agenda-blue)}
+.ap-lines .ap-line-history:hover:not(:disabled){background:var(--agenda-blue);color:white}
+.ap-sales-context{display:grid;grid-template-columns:1fr 1.4fr;gap:14px;padding:12px 14px;background:#eef5f8;border-radius:8px;font-size:14px;overflow-wrap:anywhere}
+.ap-sales-context small{display:block;color:#50697b;margin-bottom:3px}
+.ap-sales-period{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;font-size:13px;color:#425b70}
+.ap-sales-period strong,.ap-sales strong{color:var(--agenda-blue)}
+.ap-sales th{position:sticky;top:0}
+.ap-sales td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:108px}
+.ap-sales td:first-child small{margin-top:3px}
+.ap-dialog .ap-sales-scroll{min-height:110px;max-height:min(42vh,410px);border:1px solid #dce6ec;border-radius:8px}
+@media (pointer:coarse){.ap-lines .ap-line-history{min-height:42px;flex-basis:42px}}
+@media(max-width:820px){
+ .ap-sales-context{grid-template-columns:1fr;gap:8px}
+ .ap-sales thead{display:none}
+ .ap-sales,.ap-sales tbody{display:block}
+ .ap-sales tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #dce6ec}
+ .ap-sales tr:last-child{border-bottom:0}
+ .ap-sales td{display:block;border:0;padding:6px 10px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ .ap-sales td:first-child{grid-column:span 2;display:flex;gap:10px;justify-content:space-between;align-items:baseline;background:#eef5f8}
+ .ap-sales td[data-label]::before{content:attr(data-label);display:block;font:500 11px system-ui;color:#50697b}
+}

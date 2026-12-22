@@ -125,7 +125,7 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
   const buttons=<><button type="button" data-f2="search" disabled={busy} className={btn} onClick={()=>{if(!document.activeElement?.closest('form'))searchRef.current?.focus();void search()}}>Cerca · F2</button>
         {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}
         {tipo==='clienti'&&<button type="button" className={secondary} disabled={busy} onClick={()=>setGestione(true)}>Modalità di pagamento</button>}</>
-  return <section className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
+  return <section data-seg-cliente={editing?.dati.codice_cliente} className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
     <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca anche con una parte del codice, della descrizione o della famiglia.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}

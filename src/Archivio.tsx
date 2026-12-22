@@ -98,7 +98,7 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  {pager}
  {!!page.dati.length&&<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Numero','Cliente','Data',orders?'Stato':'Natura','Imponibile',''].map(c=><th key={c}>{c}</th>)}</tr></thead>
  <tbody>{page.dati.map(r=><Fragment key={r.id}>
- <tr className={(orders?'ap-click ':'')+(selected===r.id?'ap-open-row':'')} onClick={orders?e=>{last.current=e.currentTarget.querySelector('button');void modifica(r)}:undefined}>
+ <tr data-seg-ordine={selected===r.id?r.numero:undefined} data-seg-cliente={selected===r.id?r.codice_cliente:undefined} className={(orders?'ap-click ':'')+(selected===r.id?'ap-open-row':'')} onClick={orders?e=>{last.current=e.currentTarget.querySelector('button');void modifica(r)}:undefined}>
  <td>{orders?<button type="button" className="ap-text-btn" aria-label={(allowed?'Modifica ordine ':'Apri ordine ')+r.numero}>{r.numero}</button>:<strong>{r.numero}</strong>}
  {r.bozza_numero&&<span className="ap-tag block">Bozza B-{r.bozza_numero} · rev. {r.bozza_rev}</span>}</td><td>{r.ragione_sociale??'—'}</td>
  <td>{dateIt(r.data_ordine??r.data_documento??'')}</td><td><span className="ap-tag">{(r.stato??r.natura??'').replaceAll('_',' ')}</span></td>

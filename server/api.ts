@@ -1,3 +1,4 @@
+import {segnalazioniApi} from './segnalazioni'
 import {scritturaDitta} from '../src/lib/mandanti'
 import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
@@ -38,6 +39,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
+    const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
     const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
@@ -50,8 +52,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = (segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -64,6 +66,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
         const user = identity.rows[0]
         if (!user) return json({ error: 'Sessione non valida' }, 401)
+        if(segnalazioni)return segnalazioniApi(db,request,url,user)
         if (url.pathname === '/api/me') return json(user)
         if (url.pathname === '/api/mandanti'||ditta) {
           const elenco=async ()=>(await db.query("SELECT m.*,agenzia.puo_leggere($1,m.id,'clienti.leggi') AS clienti,agenzia.puo_leggere($1,m.id,'clienti.scrivi') AS scrivi_clienti,agenzia.puo_leggere($1,m.id,'articoli.leggi') AS articoli,agenzia.puo_compilare_bozza($1,m.id) AS bozze,agenzia.puo_leggere($1,m.id,'ordini.sconto_manuale') AS sconto_manuale FROM agenzia.elenco_mandanti() m ORDER BY nome,id",[user.agenzia_id])).rows

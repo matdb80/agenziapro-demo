@@ -1,0 +1,62 @@
+.ap-shell .sg-trigger{
+ position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));right:calc(18px + env(safe-area-inset-right));
+ z-index:90;pointer-events:auto;background:#087354;color:#fff;width:52px;height:52px;
+ border:2px solid #fff;border-radius:50%;box-shadow:0 4px 16px #113e4360;
+}
+.sg-trigger:not([hidden]){display:grid;place-items:center}
+.ap-shell .sg-trigger:hover{background:#00583d;box-shadow:0 4px 15px #113e4380}
+.ap-shell .ap-footer{padding-right:84px;min-height:84px}
+.ap-shell .ap-total-bar{padding-right:82px}
+.ap-dialog.sg-panel{font-size:14px;max-height:min(90dvh,940px);gap:12px!important;overscroll-behavior:contain}
+.sg-panel>*{flex-shrink:0;min-width:0}
+.sg-panel [data-slot=dialog-title]{font-size:21px;padding-right:24px}
+.sg-panel [data-slot=dialog-description]{margin-top:-6px;color:#516c7a}
+.sg-tabs{display:flex;gap:6px;border-bottom:1px solid #d5e0e6}
+.sg-tabs button{font-weight:650;color:#50697b;padding:8px 12px;border-bottom:3px solid transparent}
+.sg-tabs button[aria-pressed=true]{color:var(--agenda-blue);border-color:var(--agenda-blue)}
+.sg-form,.sg-registro,.sg-body,.sg-success{display:grid;gap:14px;min-width:0}
+.sg-panel .sg-form textarea,.sg-filters>select{border:1px solid #d1dce9;border-radius:6px;padding:9px 10px;background:white;color:#17263d}
+.sg-panel .sg-form textarea:focus,.sg-filters>select:focus{border-color:var(--agenda-blue);outline:2px solid #cfe3ed}
+.sg-form textarea{resize:vertical;min-height:82px;font-weight:400}
+.sg-form input,.sg-form select,.sg-form textarea{width:100%}
+.sg-form .ap-label,.sg-filters .ap-label{display:grid;gap:5px;font-weight:600;min-width:0}
+.sg-context{overflow-wrap:anywhere;background:#eef5f8;border-radius:7px;padding:8px 12px;color:#30586a;font-size:13px}
+.sg-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sg-warning,.sg-urgent{color:#953915;background:#fff2e8;padding:6px 9px;border-radius:6px}
+.sg-shot{display:flex;align-items:center;gap:14px;padding:12px;border:1px solid #d6e1ea;border-radius:9px;font-size:13px}
+.sg-shot img{width:124px;max-height:90px;object-fit:contain;object-position:top;border:1px solid #d2e0e7;border-radius:5px}
+.sg-shot p,.sg-title small,.sg-body small{color:#4d697c}
+.sg-links,.sg-filters,.sg-record summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sg-links{margin-top:5px;gap:16px}
+.sg-file,.sg-links button{color:var(--agenda-blue);font-weight:650;cursor:pointer}
+.sg-file{display:inline-flex;align-items:center;gap:5px;position:relative;overflow:hidden}
+.sg-file input{opacity:0;position:absolute;inset:0;cursor:pointer}
+.sg-file:focus-within{outline:2px solid var(--agenda-blue)}
+.sg-links button{color:#9e3325}
+.sg-success{padding:18px 0;color:#145d48}
+.sg-success strong{font-size:18px}
+.sg-filters{align-items:flex-end}
+.sg-record{border:1px solid #d6e2e8;border-radius:9px;min-width:0}
+.sg-record summary{padding:13px;cursor:pointer;gap:12px}
+.sg-record summary:before{content:'›';font-weight:bold;font-size:20px}
+.sg-record[open] summary:before{transform:rotate(90deg)}
+.sg-code{color:var(--agenda-blue);font-weight:700;font-variant-numeric:tabular-nums}
+.sg-title{flex:1;min-width:160px;overflow-wrap:anywhere}
+.sg-title small{display:block;margin-top:3px}
+.sg-state,.sg-urgent{font-size:12px;font-weight:650}
+.sg-state{background:#e8f4f0;border-radius:6px;padding:6px 9px;color:#12654f}
+.sg-body{border-top:1px solid #d6e2e8;padding:14px}
+.sg-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.sg-large{display:block;max-width:100%;margin-top:10px}
+@media(max-width:640px){
+ .ap-shell .sg-trigger{width:46px;height:46px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}
+ .ap-shell .ap-total-bar{padding-right:64px}
+ .sg-panel{padding:16px}
+ .sg-tabs button{padding:7px 10px}
+ .sg-form input,.sg-form select,.sg-form textarea{font-size:16px;padding:8px}
+ .sg-shot{flex-wrap:wrap;gap:7px}
+ .sg-shot img{max-height:67px;width:auto;max-width:140px}
+ .sg-record summary{gap:7px}
+ .sg-title{flex-basis:100%;order:1}
+ .sg-filters select{max-width:100%}
+}

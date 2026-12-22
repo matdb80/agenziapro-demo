@@ -9,7 +9,7 @@ export default function RicercaRapida({mandante,clienti,request}:Props){
  const ref=useRef<HTMLInputElement>(null)
  useEffect(()=>{
   function search(e:KeyboardEvent){
-   if(e.key!=='F2'||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return
+   if(document.querySelector('[data-seg-dialog]')||e.key!=='F2'||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return
    e.preventDefault()
    if(e.repeat)return
    const dialog=document.querySelector<HTMLElement>('[role="dialog"][data-state="open"]')
@@ -36,7 +36,7 @@ export default function RicercaRapida({mandante,clienti,request}:Props){
     <DialogDescription>Solo consultazione. La scheda su cui stai lavorando non cambia.</DialogDescription>
     <OrderLookup label="Cliente" placeholder="Anche una parte del nome" inputRef={ref} search={cercaClienti(request,mandante,false)} select={choose}/>
     {selected&&<p>{selected.code} · {selected.name} · {selected.detail}</p>}
-    <button className="ap-secondary" onClick={()=>show(false)}>Chiudi</button>
+    <button data-seg-cliente={selected?.code} className="ap-secondary" onClick={()=>show(false)}>Chiudi</button>
   </DialogContent>
  </Dialog>
 }

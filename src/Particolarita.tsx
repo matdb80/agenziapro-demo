@@ -14,7 +14,7 @@ export default function Particolarita(props:Props){
  const ref=useRef<HTMLInputElement>(null)
  const {mandante,request,bloccaNavigazione}=props
  useEffect(()=>{bloccaNavigazione(lock);return()=>bloccaNavigazione(false)},[lock,bloccaNavigazione])
- return <section className="space-y-4">
+ return <section data-seg-cliente={client?.code} className="space-y-4">
   <div className="ap-page-heading"><div><h1>Particolarità prezzo e sconto</h1><p>Seleziona un cliente e un articolo del mandante attivo.</p></div></div>
   <div className="ap-panel ap-work">
   <OrderLookup label="Cliente" placeholder="Codice o parte della ragione sociale" selected={client&&client.code+' · '+client.name} inputRef={ref} disabled={lock} search={cercaClienti(request,mandante)} select={c=>{setClient(c);setArticle(undefined)}}/>

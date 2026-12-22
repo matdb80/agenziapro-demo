@@ -123,7 +123,7 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,d
  const repoButton=!ordine&&!review&&!done&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>openRepo(true)}><FolderOpen size={16}/> Repository documenti</button>
  const actions=<div className="ap-actions">{repoButton}{ordine&&<button type="button" className="ap-secondary" onClick={async()=>{const {pdfBozza}=await import('./lib/pdf-bozza');pdfBozza(ordine,nome,true).save('Conferma-B-'+ordine.numero+'-rev-'+ordine.revisione+'.pdf')}}>Anteprima allegato PDF · B-{ordine.numero} rev. {ordine.revisione}</button>}{!done&&<div className="ap-actions">{review?<><button type="button" className="ap-secondary" disabled={busy} onClick={()=>preview(false)}>Modifica</button>
  <button type="button" className="ap-primary" disabled={busy||!complete} onClick={()=>void send()}>{busy?'Operazione in corso…':(isReal?'Conferma invio':'Conferma simulazione')+' · '+people.length+' email'}</button></>:<button type="button" className="ap-primary" disabled={busy||!config} onClick={check}>Controlla prima dell’invio</button>}</div>}{extra}</div>
- return <div className="space-y-3">
+ return <div data-seg-cliente={ordine?undefined:people.length===1?people[0].name:people.length?people.length+' destinatari':undefined} className="space-y-3">
  <p className={isReal?'ap-warning':'ap-muted'}>{config?isReal?'Invio reale da '+config.mittente:'Simulazione · nessun messaggio uscirà dal collaudo.':'Verifica configurazione…'}</p>
  {actions}
  {repo&&<Repository mandante={mandante} ditte={ditte} request={request} add={addFile} close={()=>openRepo(false)}/>}

@@ -2,6 +2,7 @@ import {channelFromEnv} from './mail'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { resolve, extname, sep } from 'node:path'
+import { MAX_BYTE_BOZZA } from '../src/lib/bozze'
 import { createApi } from './api'
 import { createAuthenticator } from './auth'
 import { connectPostgres } from './postgres'
@@ -23,10 +24,14 @@ const server = createServer(async (req,res) => {
       let body:string|undefined
       if(method==='POST'||method==='PUT'){
         const chunks:Buffer[]=[];let size=0
+        const limite=method==='POST'&&req.headers.authorization
+          ? ['/api/email','/api/repository'].includes(url.pathname)?14100000
+            : ['/api/bozze','/api/bozze/calcola'].includes(url.pathname)?MAX_BYTE_BOZZA:24000
+          : 24000
         for await(const chunk of req){
           const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
           size+=buf.length
-          if(size>(['/api/email','/api/repository'].includes(url.pathname)&&method==='POST'&&req.headers.authorization?14100000:24000)){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
+          if(size>limite){res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Richiesta troppo grande'}));return}
           chunks.push(buf)
         }
         body=Buffer.concat(chunks).toString('utf8')

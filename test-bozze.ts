@@ -1,3 +1,5 @@
+import {daArchivio,type RigaStorica,variazione} from './src/lib/storico'
+import {MAX_RIGHE_BOZZA} from './src/lib/bozze'
 import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
 import {valuta,applicata,prezzo} from './src/lib/fasce'
 import assert from 'node:assert/strict'
@@ -15,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -202,7 +204,7 @@ try{
  await assert.rejects(withIdentity('editor',tx=>tx.query('UPDATE agenzia.bozze_ordini SET revisione=9'),true),e=>(e as {code:string}).code==='42501');ok('scrittura diretta bloccata')
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical);ok('storico immutato')
  assert.equal((await db.query<{n:number}>("SELECT count(*)::int AS n FROM agenzia.audit WHERE azione LIKE 'bozza.%'")).rows[0].n,2);ok('audit solo per salvataggi riusciti')
- const righe=await check<{dati:{articolo_id:string}[]}>('collegamento articoli per modifica',call('/api/ordini/'+id(51)+'/righe'),200)
+ const righe=await check<{dati:RigaStorica[]}>('collegamento articoli per modifica',call('/api/ordini/'+id(51)+'/righe'),200)
  assert.equal(righe.dati[0].articolo_id,id(81))
  const ordine=await check<CalcoloBozza>('ricalcolo modifica',calc(data()),200)
  await check('cliente originale protetto',save({...body,id:id(51),dati:{...data(),cliente_id:id(42)}}),400)
@@ -212,6 +214,41 @@ try{
  const arch=await check<{dati:{bozza_rev:number}[]}>('revisione visibile in archivio',call('/api/ordini?mandante='+ma+'&q=TEST-001'),200)
  assert.equal(arch.dati[0].bozza_rev,1)
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
+ // Al riordino l'ordine originale può già avere una propria modifica collegata.
+ const originali=righe.dati
+ const ref={numero:'TEST-001',valuta:'EUR',cliente_mandante_id:id(41),data_ordine:'2024-01-03'}
+ const copia=daArchivio(ref,originali,true)
+ assert.equal(copia.data_ordine,nuovaBozza().data_ordine)
+ assert.equal(copia.anno_listino,nuovaBozza().anno_listino)
+ assert.equal(copia.righe[0].sconto_manuale,null)
+ assert.equal(copia.riferimento,'Riordino da TEST-001')
+ assert.equal(daArchivio(ref,originali,false).data_ordine,ref.data_ordine)
+ assert.throws(()=>daArchivio(ref,[{...originali[0],articolo_id:null}],true),/Nessuna riga/)
+ assert.throws(()=>daArchivio(ref,[{...originali[0],quantita:'0.0005'}],true))
+ assert.throws(()=>daArchivio({...ref,valuta:'USD'},originali,true))
+ assert.throws(()=>daArchivio(ref,Array(MAX_RIGHE_BOZZA+1).fill(originali[0]),true),/Nessuna riga/)
+ assert.equal(variazione({um:'pz',netto:75},{...originali[0],valuta:'EUR'}),'+25,00%')
+ for(const x of [{um:'kg'},{valuta:'GBP'},{netto_unitario:'0'}])
+   assert.equal(variazione({um:'pz',netto:75},{...originali[0],valuta:'EUR',...x}),'—')
+ ok('riordino con data di oggi, controlli integrità e variazioni omogenee')
+ const estesa=(n:number)=>({...copia,data_ordine:'2026-12-17',anno_listino:2026,righe:Array.from({length:n},()=>copia.righe[0])})
+ await check('501 righe rifiutate senza tagli',calc(estesa(MAX_RIGHE_BOZZA+1)),400)
+ const max=await check<CalcoloBozza>('500 righe ammesse',calc(estesa(500)),200)
+ assert.equal(max.righe.length,500)
+ const lunga=estesa(428)
+ const corrente=await check<CalcoloBozza>('428 righe ricalcolate con listino corrente',calc(lunga),200)
+ assert.equal(corrente.righe.length,428)
+ assert.notEqual(corrente.righe[0].netto,Number(originali[0].netto_unitario))
+ const indipendente={id:id(705),revisione:0,dati:lunga,versione_calcolo:corrente.versione_calcolo}
+ await check('salvataggio indipendente della bozza di 428 righe',save(indipendente),201)
+ const lettura=await check<BozzaSalvata>('riapertura integrale bozza da storico',call(url('/'+id(705))),200)
+ assert.deepEqual(lettura.dati,lunga)
+ assert.equal(lettura.ordine_originale,null)
+ assert.equal(lettura.calcolo.righe.length,428)
+ assert.equal((await (await call(url('/'+id(51)))).json() as BozzaSalvata).revisione,1)
+ assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
+ assert.deepEqual((await (await call('/api/ordini/'+id(51)+'/righe')).json() as {dati:RigaStorica[]}).dati,originali)
+ ok('riordino lascia intatte testata, righe e bozza collegata')
  const ditte='/api/mandanti'
  const listaDitte=async (user:string)=>((await (await call(ditte+'?bozze=1','GET',user)).json()) as {dati:Mandante[]}).dati
  const iniziali=await listaDitte('editor')

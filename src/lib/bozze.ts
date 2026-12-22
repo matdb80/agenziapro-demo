@@ -1,4 +1,6 @@
 import {z} from 'zod'
+export const MAX_RIGHE_BOZZA=500
+export const MAX_BYTE_BOZZA=96*1024
 const uuid=z.string().uuid()
 const dec=(digits:number,max:number)=>z.string().regex(new RegExp('^\\d{1,7}(\\.\\d{1,'+digits+'})?$')).refine(s=>Number(s)<=max)
 export const schemaBozza=z.object({
@@ -7,7 +9,7 @@ export const schemaBozza=z.object({
  consegna:z.string().trim().max(160),destinatario:z.string().trim().max(250),
  indirizzo_destinazione:z.string().trim().max(300),note:z.string().trim().max(2000),
  righe:z.array(z.object({articolo_id:uuid,quantita:dec(3,9999999).refine(s=>Number(s)>0),
-  sconto_manuale:dec(2,99.99).nullable()}).strict()).min(1).max(60),
+  sconto_manuale:dec(2,99.99).nullable()}).strict()).min(1).max(MAX_RIGHE_BOZZA),
 }).strict()
 export const schemaSalvaBozza=z.object({id:uuid,revisione:z.number().int().min(0).max(2147483646),dati:schemaBozza,versione_calcolo:z.string().regex(/^[0-9a-f]{32}$/)}).strict()
 export type DatiBozza=z.infer<typeof schemaBozza>

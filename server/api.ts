@@ -3,7 +3,7 @@ import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
 import { createHash } from 'node:crypto'
 import { schemaSalvaCliente, campiCliente, salvaModalita } from '../src/lib/anagrafiche'
-import { schemaBozza, schemaSalvaBozza } from '../src/lib/bozze'
+import { MAX_BYTE_BOZZA, schemaBozza, schemaSalvaBozza } from '../src/lib/bozze'
 
 export interface QueryResult {
   rows: Record<string, unknown>[]
@@ -167,7 +167,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             const auth=await db.query('SELECT agenzia.puo_compilare_bozza($1,$2) AS consentito',[user.agenzia_id,mandante])
             if(!auth.rows[0]?.consentito)return json({error:'Compilazione non autorizzata'},403)
             if(!(request.headers.get('content-type')??'').startsWith('application/json'))return json({error:'Formato non valido'},415)
-            const raw=await request.text();if(raw.length>22000)return json({error:'Richiesta troppo grande'},413)
+            const raw=await request.text();if(Buffer.byteLength(raw)>MAX_BYTE_BOZZA)return json({error:'Richiesta troppo grande'},413)
             let parsed:unknown;try{parsed=JSON.parse(raw)}catch{return json({error:'Dati non validi'},400)}
             if(calcola){
               const v=schemaBozza.safeParse(parsed);if(!v.success)return json({error:'Controlla cliente, data, listino, righe e quantità.'},400)

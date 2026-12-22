@@ -1,13 +1,14 @@
 import OrderEntry,{type Origine} from './OrderEntry'
-import {nuovaBozza,schemaBozza,type BozzaSalvata} from './lib/bozze'
+import {daArchivio,scontiStorici,type RigaStorica as Riga} from './lib/storico'
+import {type BozzaSalvata} from './lib/bozze'
 import {Fragment,useEffect,useRef,useState} from 'react'
 import {ChevronDown,ChevronUp,Search} from 'lucide-react'
-import {dateIt,money} from './lib/order-entry'
+import {dateIt} from './lib/order-entry'
 type Doc={cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
-type Riga={articolo_id:string;id:string;codice_snapshot:string;descrizione_snapshot:string;quantita:string;um:string;importo:string;netto_unitario:string}
 type Props={bloccaNavigazione:(locked:boolean)=>void;mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;bozze:boolean;sconto_manuale:boolean;clienti:boolean;articoli:boolean};request:<T>(path:string,init?:RequestInit)=>Promise<T>}
+const prezzo=(s:string,min:number)=>Number(s).toLocaleString('it-IT',{minimumFractionDigits:min,maximumFractionDigits:min===2?2:6})
 const errore=(e:unknown)=>e instanceof Error?e.message:'Consultazione non disponibile'
-function Righe({id,numero,request}:{id:string;numero:string;request:Props['request']}){
+function Righe({id,numero,request,valuta,riordina}:{id:string;numero:string;request:Props['request'];valuta:string;riordina?:(rows:Riga[])=>void}){
  const [rows,set]=useState<Riga[]>(),[error,fail]=useState('')
  useEffect(()=>{
   let live=true
@@ -15,18 +16,37 @@ function Righe({id,numero,request}:{id:string;numero:string;request:Props['reque
   return()=>{live=false}
  },[id,request])
  return <tr className="ap-inline" id={'righe-'+id}><td colSpan={6}>
-  <strong>Righe ordine {numero}</strong>
+  <div className="ap-actions"><strong>Ordine {numero} · {rows?.length===1?'1 riga originale':(rows?.length??'…')+' righe originali'}</strong>
+  {riordina&&!!rows?.length&&<button type="button" className="ap-primary" onClick={()=>riordina(rows)}>Crea nuova bozza</button>}</div>
+  {riordina&&!!rows?.length&&<p className="ap-muted">Copia articoli e quantità con la data di oggi. La nuova bozza usa le condizioni attuali e lascia invariato l’originale.</p>}
   {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:
-  <table className="ap-table" aria-label={'Righe ordine '+numero}><thead><tr>{['Codice','Descrizione','Quantità','Netto unitario','Importo'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+  <table className="ap-table" aria-label={'Righe ordine '+numero}><thead><tr>{['Codice','Descrizione','Quantità','Listino','Sconti','Netto unitario','Importo'].map(x=><th key={x}>{x}</th>)}</tr></thead>
   <tbody>{rows.map(r=><tr key={r.id}><td><b>{r.codice_snapshot}</b></td><td>{r.descrizione_snapshot}</td>
    <td>{Number(r.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {r.um}</td>
-   <td className="ap-num">{money(r.netto_unitario,3)}</td><td className="ap-num">{money(r.importo)}</td></tr>)}</tbody></table>}
+   <td className="ap-num">{prezzo(r.listino_unitario,3)} {valuta}</td><td>{scontiStorici(r.sconti_sequenza)}</td>
+   <td className="ap-num">{prezzo(r.netto_unitario,3)} {valuta}</td><td className="ap-num">{prezzo(r.importo,2)} {valuta}</td></tr>)}</tbody></table>}
  </td></tr>
 }
 export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  const [edit,start]=useState<Origine>(),[loading,wait]=useState(false),[warning,warn]=useState('')
  const lock=useRef(false),last=useRef<HTMLButtonElement|null>(null)
  const allowed=mandante.bozze&&mandante.clienti&&mandante.articoli
+ function prepara(o:Doc,rows:Riga[],riordino:boolean){
+  if(!allowed||!o.ragione_sociale)throw Error('Cliente non disponibile per la bozza.')
+  const dati=daArchivio(o,rows,riordino)
+  const names=Object.fromEntries(rows.map((r,i)=>{
+   const id=dati.righe[i].articolo_id
+   return [id,{id,code:r.codice_snapshot,name:r.descrizione_snapshot}]
+  }))
+  start({...o,id:riordino?crypto.randomUUID():o.id,riordino,dati,names,
+    client:{id:o.cliente_mandante_id,code:o.codice_cliente,name:o.ragione_sociale}})
+ }
+ function riordina(o:Doc,rows:Riga[]){
+  if(lock.current)return
+  try{
+   warn('');prepara(o,rows,true);window.scrollTo(0,0)
+  }catch(e){warn(errore(e))}
+ }
  async function modifica(o:Doc){
   if(lock.current)return
   if(!allowed){open(o.id);warn('Sola consultazione. Modifica non abilitata per questa ditta.');return}
@@ -39,11 +59,7 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
      names:Object.fromEntries(calcolo.righe.map(a=>[a.articolo_id,{id:a.articolo_id,code:a.codice,name:a.descrizione}]))})
    }else{
     const {dati:rows}=await request<{dati:Riga[]}>('/api/ordini/'+o.id+'/righe')
-    const result=schemaBozza.safeParse({...nuovaBozza(),cliente_id:o.cliente_mandante_id,data_ordine:o.data_ordine,riferimento:'Ordine '+o.numero,
-     righe:rows.map(r=>({articolo_id:r.articolo_id,quantita:String(Number(r.quantita)),sconto_manuale:null}))})
-    if(!result.success||o.valuta!=='EUR'||!o.ragione_sociale)throw Error('Ordine '+o.numero+' in sola lettura: verifica collegamenti di cliente e articoli, valuta, data e quantità delle righe.')
-    start({...o,dati:result.data,client:{id:o.cliente_mandante_id,code:o.codice_cliente,name:o.ragione_sociale},
-     names:Object.fromEntries(rows.map(r=>[r.articolo_id,{id:r.articolo_id,code:r.codice_snapshot,name:r.descrizione_snapshot}]))})
+    prepara(o,rows,false)
    }
    window.scrollTo(0,0)
   }catch(e){warn(errore(e));open(o.id);bloccaNavigazione(false)}finally{wait(false);lock.current=false}
@@ -74,7 +90,7 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  <button className="ap-primary"><Search size={16}/> Cerca</button>
  <button type="button" className="ap-secondary" onClick={()=>{type('');reset();input.current?.focus()}}>Azzera</button>
  </form>
- {orders&&<p className="ap-muted px-4">{allowed?'Clic sulla riga per modificare l’ordine. “Righe” mostra il dettaglio originale.':'Clic sulla riga per consultare i dettagli.'}</p>}
+ {orders&&<p className="ap-muted px-4">{allowed?'Clic sulla riga per modificare l’ordine. Apri “Righe” per consultare i valori originali o creare una nuova bozza.':'Clic sulla riga per consultare i dettagli.'}</p>}
  {loading&&<p role="status" className="px-4">Apertura ordine…</p>}
  {warning&&<p role="alert" className="ap-warning">{warning}</p>}
  {!orders&&<p className="ap-muted px-4">La ricerca per articolo e numero ordine vale per le fatture con ordini collegati e consultabili.</p>}
@@ -87,9 +103,9 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  {r.bozza_numero&&<span className="ap-tag block">Bozza B-{r.bozza_numero} · rev. {r.bozza_rev}</span>}</td><td>{r.ragione_sociale??'—'}</td>
  <td>{dateIt(r.data_ordine??r.data_documento??'')}</td><td><span className="ap-tag">{(r.stato??r.natura??'').replaceAll('_',' ')}</span></td>
  <td className="ap-num">{Number(r.imponibile).toLocaleString('it-IT',{minimumFractionDigits:2})} {r.valuta}</td>
- <td>{orders&&<button aria-expanded={selected===r.id} aria-controls={selected===r.id?'righe-'+r.id:undefined} onClick={e=>{e.stopPropagation();open(selected===r.id?'':r.id)}} className="ap-secondary">
+ <td>{orders&&<button aria-expanded={selected===r.id} aria-controls={selected===r.id?'righe-'+r.id:undefined} onClick={e=>{e.stopPropagation();warn('');last.current=e.currentTarget;open(selected===r.id?'':r.id)}} className="ap-secondary">
  {selected===r.id?<>Chiudi righe <ChevronUp size={15}/></>:<>Righe <ChevronDown size={15}/></>}</button>}</td></tr>
- {selected===r.id&&<Righe id={r.id} numero={r.numero} request={request}/>}</Fragment>)}</tbody></table></div>}
+ {selected===r.id&&<Righe id={r.id} numero={r.numero} valuta={r.valuta} request={request} riordina={allowed?rows=>riordina(r,rows):undefined}/>}</Fragment>)}</tbody></table></div>}
  {!!page.dati.length&&pager}
  </>}
  </fieldset></>

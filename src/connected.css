@@ -204,6 +204,7 @@
 /* Accesso allo storico del cliente dalla riga ordine. */
 .ap-line-article{display:flex;align-items:flex-start;gap:8px}
 .ap-line-article .ap-line-name{min-width:0;overflow-wrap:anywhere}
+.ap-lines .ap-sale-only{width:fit-content;padding:2px 6px;border-radius:4px;background:#edf3f7;color:#38556b;font-size:12px;line-height:1.35;text-wrap:balance}
 .ap-lines .ap-line-history{flex:0 0 34px;border:1px solid #bfd4e0;background:#f5fbff;color:var(--agenda-blue)}
 .ap-lines .ap-line-history:hover:not(:disabled){background:var(--agenda-blue);color:white}
 .ap-sales-context{display:grid;grid-template-columns:1fr 1.4fr;gap:14px;padding:12px 14px;background:#eef5f8;border-radius:8px;font-size:14px;overflow-wrap:anywhere}

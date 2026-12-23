@@ -342,5 +342,27 @@ try{
  assert.deepEqual(vuota24.dati,[])
  const completa=await check<PaginaVendite>('consultazione estesa mantiene lo storico precedente ai 24 mesi',call(vendite.replace('&periodo=24m','')),200)
  assert.ok(completa.dati.some(r=>r.numero==='VECCHIO'))
+ // Le vendite uniche riguardano il documento aperto, non la prima pagina di storico.
+ const documenti24=await db.query<{numero:string;id:string}>(
+   "SELECT numero,id FROM agenzia.ordini WHERE mandante_id=$1 AND numero IN ('OGGI','ALTRO','BOZZA','VECCHIO','LIMITE')",[ma])
+ const ord24=Object.fromEntries(documenti24.rows.map(o=>[o.numero,o.id]))
+ const uniche=(ordine:string,cliente=id(41))=>'/api/vendite-uniche?mandante='+ma+'&cliente='+cliente+'&ordine='+ordine
+ type Uniche={articoli:string[]}
+ await check('vendite uniche riservate',call(uniche(ord24.OGGI),'GET',''),401)
+ await check('vendite uniche richiedono il catalogo',call(uniche(ord24.OGGI),'GET','reader'),403)
+ await check('vendite uniche altra mandante negata',call(uniche(ord24.OGGI).replace(ma,mb)),403)
+ await check('identificativo ordine obbligatorio',call(uniche('')),400)
+ assert.deepEqual((await check<Uniche>('secondo ordine al limite dei 24 mesi senza ID articolo',call(uniche(ord24.OGGI)),200)).articoli,[])
+ assert.deepEqual((await check<Uniche>('unica vendita per un altro cliente',call(uniche(ord24.ALTRO,id(992))),200)).articoli,[id(993)])
+ assert.deepEqual((await check<Uniche>('unica vendita su un ordine diverso',call(uniche(ord24.OGGI,id(992))),200)).articoli,[])
+ await db.query("INSERT INTO agenzia.articoli(id,agenzia_id,mandante_id,codice,descrizione) VALUES ($1,$2,$3,'PROVA-24-B','Test unico')",[id(994),a,ma])
+ await db.query(`INSERT INTO agenzia.righe_ordine(agenzia_id,mandante_id,ordine_id,articolo_id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,netto_unitario,importo)
+   SELECT $1,$2,o.id,CASE WHEN n=2 THEN NULL ELSE $3::uuid END,n,'PROVA-24-B','Test unico',2,'pz',8,6,12
+   FROM agenzia.ordini o CROSS JOIN generate_series(2,3) AS n
+   WHERE o.mandante_id=$2 AND o.numero IN ('OGGI','VECCHIO','BOZZA','ATTESA','FUTURO','ALTRO')`,[a,ma,id(994)])
+ assert.deepEqual((await check<Uniche>('ordine misto con articolo ripetuto e altre vendite fuori ambito',call(uniche(ord24.OGGI)),200)).articoli,[id(994)])
+ for(const numero of ['BOZZA','VECCHIO','LIMITE']){
+   assert.deepEqual((await check<Uniche>('nessuna vendita unica su '+numero,call(uniche(ord24[numero])),200)).articoli,[])
+ }
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

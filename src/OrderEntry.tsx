@@ -19,6 +19,23 @@ const campi=[['tipo_ordine','Tipo ordine',80],['consegna','Consegna',160],['dest
 const post=(body:unknown):RequestInit=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 const errmsg=(e:unknown)=>e instanceof Error?e.message:'Operazione non riuscita'
 const newEditor=():Editor=>({id:crypto.randomUUID(),rev:0,dati:nuovaBozza()})
+function useVenditeUniche(request:Props['request'],mandante:string,cliente?:string,ordine?:string){
+ const path=ordine&&cliente?'/api/vendite-uniche?'+new URLSearchParams({mandante,cliente,ordine}):''
+ const [risultato,setRisultato]=useState<{path:string;articoli:Set<string>}>()
+ useEffect(()=>{
+   if(!path)return
+   let live=true
+   void request<{articoli:string[]}>(path).then(({articoli})=>{
+     if(live)setRisultato({path,articoli:new Set(articoli)})
+   }).catch(()=>{
+     // In caso di errore lascia accessibile lo storico senza presumere l'unicità.
+     if(live)setRisultato({path,articoli:new Set()})
+   })
+   return()=>{live=false}
+ },[path,request])
+ const articoli=risultato?.path===path?risultato.articoli:undefined
+ return {articoli,inAttesa:!!path&&!articoli}
+}
 const shortcuts=[['F2','Ricerca cliente o articolo'],['F3','Ricerca cliente / listini articolo'],['F4','Nuova bozza / scheda articolo'],['F5','Note cliente'],['Shift+F5','Storico cliente e fatture'],['F6','Condizioni commerciali applicate'],['F7','Inserisci riga'],['F8','Rimuovi riga selezionata'],['F9','Guida tastiera'],['F10','Controlla e salva bozza'],['Shift+F4','Scheda cliente'],['Shift+F7','Storico e confronto articolo'],['F11','Cerca nelle righe'],['Shift+F11','PDF bozza salvata'],['Esc','Chiudi / annulla'],['Ctrl+Home / End','Prima riga / nuovo articolo'],['Invio / Tab','Avanza / conferma valore']]
 export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request,bloccaNavigazione,origine,torna,nuovo=false}:Props){
  const [lista,setLista]=useState<Elenco[]>([]),[offset,setOffset]=useState(0),[altre,setAltre]=useState(false),[loaded,setLoaded]=useState(false),[listFilter,setListFilter]=useState('')
@@ -35,6 +52,8 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  const calc=preview?.key===key?preview.value:null
  const saved=!!snapshot&&snapshot.id===editor?.id&&fingerprint(snapshot.dati)===key
  const dirty=!!editor&&!saved,selectedRow=d?.righe[active]
+ const ordineArchivio=origine&&!origine.riordino?origine.id:editor?.ordine_originale!=null?editor.id:undefined
+ const uniche=useVenditeUniche(request,mandante,d?.cliente_id,ordineArchivio)
  useEffect(()=>{bloccaNavigazione(busy||!!editor);return ()=>bloccaNavigazione(false)},[busy,editor,bloccaNavigazione])
  useEffect(()=>{if(!dirty||!scrivi)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[dirty,scrivi])
  useEffect(()=>{
@@ -137,16 +156,17 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  <div className="ap-panel"><div className="ap-panel-title"><span>02</span> Righe ordine <small className="ap-muted ml-auto">{d.righe.length}/{MAX_RIGHE_BOZZA} articoli</small></div>
  {rowTools}
  <div className="ap-scroll"><table className="ap-table ap-lines"><thead><tr><th>#</th><th>Codice / descrizione</th><th>Quantità</th><th>Listino</th><th>Condizione</th>{manuale&&<th>Sc. man. %</th>}<th>Netto unit.</th><th>Importo</th><th></th></tr></thead>
- <tbody>{d.righe.map((r,i)=>{const a=names[r.articolo_id],p=calc?.righe[i];return <tr key={i} className={i===active?'ap-active-row':''} onClick={()=>setActive(i)} onFocus={()=>setActive(i)}><td className="ap-muted">{i+1}</td><td>
+ <tbody>{d.righe.map((r,i)=>{const a=names[r.articolo_id],p=calc?.righe[i],unica=uniche.articoli?.has(r.articolo_id);return <tr key={i} className={i===active?'ap-active-row':''} onClick={()=>setActive(i)} onFocus={()=>setActive(i)}><td className="ap-muted">{i+1}</td><td>
  <div className="ap-line-article">
-  <button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
+  {!unica&&<button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
    title="Storico vendite al cliente · ultimi 24 mesi"
    aria-label={'Storico vendite di '+(a?.code??p?.codice??'articolo')+' al cliente, ultimi 24 mesi, riga '+(i+1)}
-   disabled={busy||!d.cliente_id} onClick={e=>{setActive(i);openModal('sales');focusReturn.current=e.currentTarget}}>
+   disabled={busy||!d.cliente_id||uniche.inAttesa} onClick={e=>{setActive(i);openModal('sales');focusReturn.current=e.currentTarget}}>
    <History size={18} aria-hidden="true"/>
-  </button>
+  </button>}
   <button disabled={busy} className="ap-line-name" onClick={()=>{setActive(i);openModal('article')}}><strong>{a?.code??p?.codice??'Articolo'}</strong><span>{a?.name??p?.descrizione??''}</span></button>
  </div>
+ {unica&&<small className="ap-sale-only">Unica vendita negli ultimi 2 anni</small>}
  {p?.sotto_minima&&<span className="ap-warning">Minimo {p.minima} {p.um}</span>}</td><td><input aria-label={'Quantità riga '+(i+1)} ref={el=>{qtyRefs.current[i]=el}} disabled={!scrivi||busy} inputMode="decimal" value={r.quantita} onFocus={e=>e.target.select()} onChange={e=>riga(i,{...r,quantita:e.target.value.replace(',','.')})} onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();if(Number(r.quantita)>0&&/^\d{1,7}(\.\d{1,3})?$/.test(r.quantita))focusArticle();else setError('Quantità non valida nella riga '+(i+1))}}}/>{p&&<small className="ap-muted">{p.um}</small>}</td><td className="ap-num">{p?money(p.listino,3):'—'}</td><td>{p?<><span className={'ap-tag '+(p.fonte==='promo'||p.fonte==='netto'?'ap-tag-green':'')}>{priceSource(p.fonte)}</span><small className="ap-muted block">{p.sconto}</small></>:'—'}</td>{manuale&&<td><input aria-label={'Sconto manuale riga '+(i+1)} disabled={busy||!scrivi} inputMode="decimal" placeholder="Auto" value={r.sconto_manuale??''} onFocus={e=>e.target.select()} onChange={e=>riga(i,{...r,sconto_manuale:e.target.value.replace(',','.')||null})} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();focusArticle()}}}/></td>}<td className="ap-num">{p?money(p.netto,3):'—'}</td><td className="ap-num font-semibold">{p?money(p.importo):'—'}</td><td><button className="ap-icon-btn" title="Rimuovi riga" aria-label={'Rimuovi riga '+(i+1)} disabled={!scrivi||busy} onClick={()=>{setActive(i);openModal('remove')}}><Trash2 size={16}/></button></td></tr>})}</tbody></table></div>
  {!d.righe.length&&<div className="ap-empty ap-compact"><span>Cerca per codice o descrizione e seleziona un articolo.</span></div>}
  {scrivi&&<div className="ap-add-line"><ArticleLookup request={request} mandante={mandante} label={insert===null?'Aggiungi articolo · codice o descrizione':'Articolo prima della riga '+(insert+1)} inputRef={articleRef} disabled={busy||!d.cliente_id||d.righe.length>=MAX_RIGHE_BOZZA} select={addArticle}/><p className="ap-muted">Codice <kbd>Invio</kbd> quantità <kbd>Invio</kbd> nuovo codice {insert!==null&&<button className="ap-text-btn" onClick={()=>setInsert(null)}>Annulla inserimento</button>}</p></div>}

@@ -41,7 +41,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
-    const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/listini-articolo','/api/storico-cliente']
+    const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
@@ -121,11 +121,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           if(!b||!Number.isSafeInteger(b.revisione)||b.revisione<0||b.revisione>2147483646||!Array.isArray(b.fasce)||b.fasce.length>30)return json({error:'Fasce non valide'},400)
           return json((await db.query('SELECT agenzia.salva_scaglioni($1,$2,$3,$4,$5::jsonb) AS dati',[mandante,c,a,b.revisione,JSON.stringify(b.fasce)])).rows[0].dati)
         }
-        if(url.pathname==='/api/storico-articolo'){
+        if(url.pathname==='/api/storico-articolo'||url.pathname==='/api/vendite-uniche'){
+          const uniche=url.pathname==='/api/vendite-uniche'
+          const ordine=url.searchParams.get('ordine')??''
           const cliente=url.searchParams.get('cliente')??'',articolo=url.searchParams.get('articolo')??''
           const ambito=url.searchParams.get('ambito')??'cliente', confronto=url.searchParams.get('confronto')??'articolo'
-          if(!uuid.test(cliente)||!uuid.test(articolo)||!['cliente','mandante'].includes(ambito)||!['articolo','famiglia'].includes(confronto))return json({error:'Parametri non validi'},400)
-          const periodo=url.searchParams.get('periodo')
+          if(!uuid.test(cliente)||!uuid.test(uniche?ordine:articolo)||!['cliente','mandante'].includes(ambito)||!['articolo','famiglia'].includes(confronto))return json({error:'Parametri non validi'},400)
+          const periodo=url.searchParams.get('periodo')??(uniche?'24m':null)
           const vendite=periodo==='24m'
           if(periodo!==null&&(!vendite||ambito!=='cliente'||confronto!=='articolo'))return json({error:'Periodo o ambito non valido'},400)
           // La data di consultazione è quella italiana, anche se la bozza è retrodatata.
@@ -134,6 +136,21 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             FROM (SELECT (current_timestamp AT TIME ZONE 'Europe/Rome')::date AS oggi) calendario`,[user.agenzia_id,mandante])
           if(!allowed.rows[0]?.consentito)return json({error:'Accesso negato'},403)
           const {dal,al}=allowed.rows[0]
+          const statoVendita="o.stato IN ('inoltrato','storico_non_classificato')"
+          if(uniche){
+            // Una sola lettura per tutto l'ordine. Anche più righe dello stesso
+            // articolo contano come una vendita se appartengono tutte a questo ordine.
+            const result=await db.query(`SELECT coalesce(r.articolo_id,h.id) AS articolo
+              FROM agenzia.ordini o JOIN agenzia.righe_ordine r ON r.ordine_id=o.id
+              LEFT JOIN agenzia.articoli h ON r.articolo_id IS NULL AND h.agenzia_id=o.agenzia_id
+                AND h.mandante_id=o.mandante_id AND h.codice=r.codice_snapshot
+              WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.cliente_mandante_id=$3
+                AND o.data_ordine BETWEEN $4::date AND $5::date AND ${statoVendita}
+                AND coalesce(r.articolo_id,h.id) IS NOT NULL
+              GROUP BY coalesce(r.articolo_id,h.id) HAVING bool_and(o.id=$6::uuid)`,
+              [user.agenzia_id,mandante,cliente,dal,al,ordine])
+            return json({articoli:result.rows.map(r=>r.articolo)})
+          }
           // RLS su ordini, righe e articoli. Fallback sul codice storico solo
           // quando l'importazione non ha ancora valorizzato l'articolo_id.
           const result=await db.query(`SELECT o.numero,to_char(o.data_ordine,'YYYY-MM-DD') AS data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo,
@@ -145,7 +162,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             LEFT JOIN agenzia.clienti_mandanti c ON c.id=o.cliente_mandante_id AND c.agenzia_id=o.agenzia_id AND c.mandante_id=o.mandante_id
             WHERE o.mandante_id=$1 AND ($6='mandante' OR o.cliente_mandante_id=$2)
               AND ($8::date IS NULL OR (o.data_ordine BETWEEN $8::date AND $9::date
-                AND o.stato IN ('inoltrato','storico_non_classificato')))
+                AND ${statoVendita}))
               AND (($7='articolo' AND h.id=a.id) OR ($7='famiglia' AND nullif(btrim(a.famiglia),'') IS NOT NULL AND h.famiglia=a.famiglia AND h.id<>a.id))
             ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,...(vendite?{dal,al}:{})})

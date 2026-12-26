@@ -3,6 +3,8 @@ import { MAX_RIGHE_BOZZA, nuovaBozza, schemaBozza } from './bozze'
 export type RigaStorica = {
   id:string
   articolo_id:string|null
+  famiglia?:string|null
+  descrizione_famiglia?:string|null
   codice_snapshot:string
   descrizione_snapshot:string
   quantita:string

@@ -17,7 +17,7 @@ export type RigaBozza=DatiBozza['righe'][number]
 export type CalcoloBozza={cliente:{codice:string;nome:string;indirizzo:string;cap:string;citta:string;provincia:string;pagamento:string};
  righe:{articolo_id:string;codice:string;descrizione:string;um:string;quantita:number;listino:number;netto:number;importo:number;fonte:string;sconto:string;minima:number|null;sotto_minima:boolean}[];
  lordo:number;sconto_testata:number;imponibile:number;minime_rispettate:boolean;versione_calcolo:string}
-export type BozzaSalvata={ordine_originale?:string|null;id:string;numero:number;revisione:number;calcolo:CalcoloBozza;dati:DatiBozza}
+export type BozzaSalvata={famiglie?:Record<string,{detail:string;descrizioneFamiglia?:string|null}>|null;ordine_originale?:string|null;id:string;numero:number;revisione:number;calcolo:CalcoloBozza;dati:DatiBozza}
 export function nuovaBozza():DatiBozza{
  const now=new Date(),date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
  return {cliente_id:'',data_ordine:date,anno_listino:Number(date.slice(0,4)),riferimento:'',tipo_ordine:'',consegna:'',destinatario:'',indirizzo_destinazione:'',note:'',righe:[]}

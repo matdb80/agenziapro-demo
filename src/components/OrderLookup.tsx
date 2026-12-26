@@ -1,7 +1,7 @@
 import {useEffect,useId,useRef,useState,type RefObject} from 'react'
 import {Search,ChevronRight} from 'lucide-react'
 
-export type LookupItem={id:string;code:string;name:string;detail?:string}
+export type LookupItem={id:string;code:string;name:string;detail?:string;descrizioneFamiglia?:string|null}
 type Props={label:string;placeholder:string;search:(q:string,offset:number)=>Promise<{items:LookupItem[];more:boolean}>;select:(item:LookupItem)=>void;inputRef:RefObject<HTMLInputElement|null>;disabled?:boolean;selected?:string;exactCode?:boolean}
 
 // Exact code wins on Enter. Partial matches require an explicit choice.

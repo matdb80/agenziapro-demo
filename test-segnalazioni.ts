@@ -9,7 +9,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql','db/migrations/015_famiglie.sql','db/migrations/016_scheda_esportazioni.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -30,7 +30,7 @@ try{
  const input={id:id(701),mandante_id:ma,pagina:'Order entry',cliente:'0001',ordine:'B-08',tipo:'errore',criticita:'bloccante',titolo:'Prova',descrizione:'Verifica salvataggio',immagine:image}
  const post=(body:unknown,user='reader')=>call(url,'POST',user,body)
  const change=(azione:string,revisione=1,user='editor')=>call(url,'PUT',user,{id:input.id,azione,revisione})
- type Row={numero:string;autore:string;stato:string;immagine?:string;ordine:string;mandante:string}
+ type Row={esportazioni:number|null;numero:string;autore:string;stato:string;immagine?:string;ordine:string;mandante:string}
  type List={dati:Row[];gestore:boolean;altre:boolean}
  await check('accesso anonimo escluso',call(url,'GET',''),401)
  await check('metodo non valido',call(url,'DELETE'),405)
@@ -55,6 +55,19 @@ try{
  const global=await check<List>('gestore agenzia',call(registro),200)
  assert.equal(global.dati.length,2);assert.equal(global.gestore,true)
  assert.equal((await check<List>('altra agenzia isolata',call(registro,'GET','other'),200)).dati.length,0)
+ const exportFile=(file:number,tickets:string[],user='editor')=>call(url+'?esportazione=1','POST',user,{id:id(file),tickets})
+ const conteggi=async()=>((await (await call(registro)).json()) as List).dati.map(r=>r.esportazioni)
+ assert.deepEqual(await conteggi(),[0,0])
+ await check('esportazione solo gestore',exportFile(801,[input.id],'reader'),403)
+ await check('nessuna esportazione tra agenzie',exportFile(801,[input.id],'other'),409)
+ await check('nessun incremento parziale',exportFile(801,[input.id,id(703)]),409)
+ assert.deepEqual(await conteggi(),[0,0])
+ await check('conteggio per il solo ticket esportato',exportFile(801,[input.id]),200)
+ await check('ripetizione senza duplicati',exportFile(801,[input.id]),200)
+ assert.deepEqual(await conteggi(),[0,1])
+ await check('secondo file con due ticket',exportFile(802,[input.id,id(702)]),200)
+ assert.deepEqual(await conteggi(),[1,2])
+ assert.equal(mine.dati[0].esportazioni,null)
  const detail=url+'?id='+input.id
  assert.equal((await check<Row>('immagine del mittente',call(detail,'GET','reader'),200)).immagine,image)
  await check('allegato privato',call(detail,'GET','limited'),404)
@@ -78,5 +91,32 @@ try{
  assert.equal((await check<List>('registro senza cancellate',call(registro),200)).dati.length,1)
  assert.equal((await check<List>('rimosso anche dallo storico personale',call(url,'GET','reader'),200)).dati.length,0)
  assert.equal((await db.query('SELECT id FROM agenzia.segnalazioni')).rows.length,2)
+ await check('esclusione ticket cancellato',exportFile(803,[input.id]),409)
+ const scheda='/api/scheda-articolo?mandante='+ma+'&articolo='+id(81)
+ const mia=scheda+'&ambito=cliente&cliente='+id(41),tutte=scheda+'&ambito=mandante'
+ await check('ambito obbligatorio',call(scheda),400)
+ await check('cliente obbligatorio',call(scheda+'&ambito=cliente'),400)
+ await check('accesso limitato alla scheda',call(tutte,'GET','reader'),403)
+ await check('mandante estranea',call(tutte,'GET','other'),403)
+ await check('cliente estraneo',call(mia.replace(id(41),id(42))),404)
+ await check('articolo estraneo',call(tutte.replace(id(81),id(84))),404)
+ await db.query(`INSERT INTO agenzia.clienti_mandanti(id,agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale)
+   VALUES($1,$2,$3,$4,'0002','Secondo')`,[id(43),a,ma,id(31)])
+ await db.query(`INSERT INTO agenzia.condizioni_riga(agenzia_id,mandante_id,cliente_id,famiglia,tipo,valore,dal,al)
+   VALUES($1,$2,$3,'Famiglia prova 1','speciale_netto',42,NULL,NULL),
+   ($1,$2,NULL,'Famiglia prova 1','promo_netto',17,current_date-2,current_date+2),
+   ($1,$2,NULL,'Famiglia prova 1','promo_netto',18,current_date-4,current_date-2),
+   ($1,$2,NULL,'Famiglia prova 1','promo_netto',19,current_date+2,current_date+4)`,[a,ma,id(43)])
+ await db.query(`INSERT INTO agenzia.scaglioni VALUES ($1,$2,$3,$4,1,'[{"soglia":50,"tipo":"extra","valore":8}]')`,[a,ma,id(43),id(81)])
+ type Scheda={listini:unknown[];promo:{valore:number;ambito:string}[];totale:number;clienti:{codice:string;condizioni:{valore:number}[];fasce:{valore:number}[];sconto_riga:number}[]}
+ const singola=await check<Scheda>('cliente, famiglia, promozioni valide oggi',call(mia),200)
+ assert.deepEqual(singola.promo.filter(x=>x.ambito==='Famiglia').map(x=>x.valore),[17])
+ assert.equal(singola.listini.length,3);assert.equal(singola.totale,1)
+ assert.equal(singola.clienti[0].sconto_riga,10);assert.equal(singola.clienti[0].fasce.length,0)
+ const tutti=await check<Scheda>('altro cliente con netto e scaglione',call(tutte),200)
+ assert.equal(tutti.totale,2)
+ const secondo=tutti.clienti.find(c=>c.codice==='0002')!
+ assert.equal(secondo.condizioni[0].valore,42);assert.equal(secondo.fasce[0].valore,8)
+ assert.equal((await check<Scheda>('paginazione condizioni',call(tutte+'&offset=1'),200)).clienti.length,1)
  console.log('SEGNALAZIONI: '+checks+' controlli superati')
 }finally{await db.close()}

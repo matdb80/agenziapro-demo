@@ -129,6 +129,7 @@ function Registro({request,admin,busy,attendi}:{request:Request;admin:boolean;bu
  const [pagine,setPagine]=useState<string[]>([]),[stato,filtra]=useState(''),[priorita,seleziona]=useState('')
  const [seq,aggiorna]=useState(0),[risposta,mostra]=useState<{key:string;lista?:Elenco;errore?:string}>()
  const [info,esito]=useState(''),[error,fail]=useState('')
+ const [pendente,riprova]=useState<{id:string;tickets:string[]}>()
  const base=url+'?ambito='+(admin?'registro':'mie')
  const filtro=base+'&stato='+stato+'&criticita='+priorita
  const path=filtro+'&prima='+(pagine.at(-1)??''),key=path+'#'+seq
@@ -150,6 +151,20 @@ function Registro({request,admin,busy,attendi}:{request:Request;admin:boolean;bu
    aggiorna(n=>n+1)
   }catch(e){fail(errore(e))}finally{attendi(false)}
  }
+ async function registra(file:{id:string;tickets:string[]}){
+  attendi(true);fail('')
+  try{
+   for(let i=0;i<file.tickets.length;i+=5000){
+    await request(url+'?esportazione=1',params('POST',{id:file.id,tickets:file.tickets.slice(i,i+5000)}))
+   }
+   riprova(undefined)
+   esito('Esportate '+file.tickets.length+' segnalazioni senza screenshot.')
+   aggiorna(n=>n+1)
+  }catch{
+   riprova(file)
+   fail('Download avviato. Registrazione del conteggio non confermata.')
+  }finally{attendi(false)}
+ }
  async function esporta(formato:'json'|'md'){
   if(!admin||busy)return
   attendi(true);fail('');esito('')
@@ -162,6 +177,8 @@ function Registro({request,admin,busy,attendi}:{request:Request;admin:boolean;bu
     if(!pagina.altre)break
     prima=pagina.dati.at(-1)!.numero
    }
+   if(!righe.length){esito('Nessuna segnalazione da esportare.');return}
+   const file={id:crypto.randomUUID(),tickets:righe.map(r=>r.id)}
    const contenuto=formato==='json'?JSON.stringify(righe.map(r=>({...r,ticket:codiceTicket(r.numero)})),null,2):
     righe.map(r=>['## '+codiceTicket(r.numero)+' · '+r.titolo,data(r.creata_il)+' · '+r.autore,
      [tipiSegnalazione[r.tipo],r.criticita,statiSegnalazione[r.stato]].join(' · '),
@@ -170,7 +187,7 @@ function Registro({request,admin,busy,attendi}:{request:Request;admin:boolean;bu
    a.href=URL.createObjectURL(new Blob([contenuto],{type:formato==='json'?'application/json':'text/markdown;charset=utf-8'}))
    a.download='AgenziaPro-segnalazioni-'+new Date().toISOString().slice(0,10)+'.'+formato
    a.click();window.setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-   esito('Esportate '+righe.length+' segnalazioni senza screenshot.')
+   await registra(file)
   }catch(e){fail(errore(e))}finally{attendi(false)}
  }
  return <div className="sg-registro">
@@ -180,15 +197,17 @@ function Registro({request,admin,busy,attendi}:{request:Request;admin:boolean;bu
     <option value="">Tutte le priorità</option><option value="normale">Normale</option><option value="bloccante">Bloccante</option>
    </select>
    <button className="ap-secondary" onClick={reset} disabled={busy}><RefreshCw size={15}/> Aggiorna</button>
-   {admin&&<><button className="ap-secondary" disabled={busy||!lista?.dati.length} onClick={()=>void esporta('json')}>Esporta JSON</button>
-    <button className="ap-secondary" disabled={busy||!lista?.dati.length} onClick={()=>void esporta('md')}>Esporta Markdown</button></>}
+   {admin&&<><button className="ap-secondary" disabled={busy||!!pendente||!lista?.dati.length} onClick={()=>void esporta('json')}>Esporta JSON</button>
+    <button className="ap-secondary" disabled={busy||!!pendente||!lista?.dati.length} onClick={()=>void esporta('md')}>Esporta Markdown</button></>}
   </div>
   {error&&<p role="alert" className="ap-error">{error}</p>}{info&&<p role="status">{info}</p>}
+  {pendente&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>void registra(pendente)}>Riprova il conteggio senza scaricare di nuovo</button>}
   {risposta?.key===key&&risposta.errore?<p className="ap-error" role="alert">{risposta.errore}</p>:!lista?<p role="status">Caricamento…</p>:
    !lista.dati.length?<p>Nessuna segnalazione da mostrare.</p>:lista.dati.map(t=><details className="sg-record" key={t.id}>
     <summary><span className="sg-code">{codiceTicket(t.numero)}</span>
      <span className="sg-title"><strong>{t.titolo}</strong><small>{data(t.creata_il)} · {admin?t.autore+' · ':''}{tipiSegnalazione[t.tipo]}</small></span>
      {t.criticita==='bloccante'&&<b className="sg-urgent">Bloccante</b>}
+     {admin&&<span className="ap-tag">{t.esportazioni?'Esportata ('+t.esportazioni+')':'Mai esportata'}</span>}
      <span className="sg-state">{statiSegnalazione[t.stato]}</span>
     </summary>
     <div className="sg-body">

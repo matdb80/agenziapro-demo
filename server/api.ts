@@ -41,7 +41,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
-    const aree = ['/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
+    const aree = [...(authenticate?['/api/scheda-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
@@ -99,10 +99,14 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const order = await db.query('SELECT id FROM agenzia.ordini WHERE id=$1', [righe[1]])
           if (!order.rows.length) return json({ error: 'Ordine non trovato' }, 404)
           const result = await db.query(
-            authenticate?`SELECT r.id,r.posizione,coalesce(r.articolo_id,(
-              SELECT (array_agg(a.id))[1] FROM agenzia.articoli a WHERE a.agenzia_id=r.agenzia_id AND a.mandante_id=r.mandante_id AND a.codice=r.codice_snapshot HAVING count(*)=1
-            )) AS articolo_id,r.codice_snapshot,r.descrizione_snapshot,r.quantita,r.um,r.listino_unitario,r.sconti_sequenza,r.netto_unitario,r.importo
-            FROM agenzia.righe_ordine r WHERE r.ordine_id=$1 ORDER BY r.posizione`:
+            authenticate?`SELECT r.id,r.posizione,coalesce(r.articolo_id,a.id) AS articolo_id,
+              a.famiglia,f.descrizione AS descrizione_famiglia,r.codice_snapshot,r.descrizione_snapshot,
+              r.quantita,r.um,r.listino_unitario,r.sconti_sequenza,r.netto_unitario,r.importo
+            FROM agenzia.righe_ordine r
+            LEFT JOIN agenzia.articoli a ON a.agenzia_id=r.agenzia_id AND a.mandante_id=r.mandante_id
+             AND (a.id=r.articolo_id OR (r.articolo_id IS NULL AND a.codice=r.codice_snapshot))
+            LEFT JOIN agenzia.famiglie_articoli f ON f.agenzia_id=a.agenzia_id AND f.mandante_id=a.mandante_id AND f.codice=a.famiglia
+            WHERE r.ordine_id=$1 ORDER BY r.posizione`:
             'SELECT id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,sconti_sequenza,netto_unitario,importo FROM agenzia.righe_ordine WHERE ordine_id=$1 ORDER BY posizione',
             [righe[1]],
           )
@@ -167,6 +171,14 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,...(vendite?{dal,al}:{})})
         }
+        if(url.pathname==='/api/scheda-articolo'){
+          const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')??''
+          const ambito=url.searchParams.get('ambito')
+          if(!uuid.test(articolo)||!(ambito==='cliente'?uuid.test(cliente):ambito==='mandante'&&!cliente))
+            return json({error:'Seleziona articolo e ambito'},400)
+          const r=await db.query('SELECT agenzia.scheda_articolo($1,$2,$3,$4) AS dati',[mandante,articolo,cliente||null,+offset])
+          return json(r.rows[0].dati)
+        }
         if(url.pathname==='/api/listini-articolo'){
           const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')
           if(!uuid.test(articolo)||(cliente!==null&&!uuid.test(cliente)))return json({error:'Parametri non validi'},400)
@@ -211,7 +223,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           }
           if(bozza){
             if(!uuid.test(bozza[1]))return json({error:'Identificativo non valido'},400)
-            const r=await db.query('SELECT b.id,b.numero,b.revisione,r.dati,r.calcolo,o.numero AS ordine_originale FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione LEFT JOIN agenzia.ordini o ON o.id=b.id AND o.mandante_id=b.mandante_id WHERE b.id=$1 AND b.mandante_id=$2',[bozza[1],mandante])
+            const r=await db.query(`SELECT b.id,b.numero,b.revisione,r.dati,r.calcolo,o.numero AS ordine_originale,
+              (SELECT jsonb_object_agg(a.id,jsonb_build_object('detail',a.famiglia,'descrizioneFamiglia',f.descrizione))
+               FROM agenzia.articoli a LEFT JOIN agenzia.famiglie_articoli f
+                 ON f.agenzia_id=a.agenzia_id AND f.mandante_id=a.mandante_id AND f.codice=a.famiglia
+               WHERE a.agenzia_id=b.agenzia_id AND a.mandante_id=b.mandante_id AND a.famiglia IS NOT NULL
+                 AND a.id IN (SELECT (x->>'articolo_id')::uuid FROM jsonb_array_elements(r.dati->'righe') x)) AS famiglie
+              FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione LEFT JOIN agenzia.ordini o ON o.id=b.id AND o.mandante_id=b.mandante_id WHERE b.id=$1 AND b.mandante_id=$2`,[bozza[1],mandante])
             return r.rows.length?json(r.rows[0]):json({error:'Bozza non trovata'},404)
           }
           if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
@@ -265,7 +283,9 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           if(articoli){
             const [cod,desc,fam]=['codice','descrizione','famiglia'].map(k=>url.searchParams.get(k)?.trim()??'')
             if([cod,desc,fam].some(s=>s.length>100))return json({error:'Filtro non valido'},400)
-            const result=await db.query(`SELECT id,codice,descrizione,famiglia FROM agenzia.articoli
+            const result=await db.query(`SELECT id,codice,descrizione,famiglia,
+             (SELECT f.descrizione FROM agenzia.famiglie_articoli f WHERE f.agenzia_id=a.agenzia_id AND f.mandante_id=a.mandante_id AND f.codice=a.famiglia) AS descrizione_famiglia
+             FROM agenzia.articoli a
              WHERE mandante_id=$1 AND ($2='' OR strpos(lower(codice),lower($2))>0 OR
                strpos(replace(lower(codice),'.',''),nullif(replace(lower($2),'.',''),''))>0 OR
                ${containsName('descrizione')} OR strpos(lower(coalesce(famiglia,'')),lower($2))>0)

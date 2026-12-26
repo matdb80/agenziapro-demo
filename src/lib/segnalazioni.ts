@@ -9,7 +9,7 @@ export type Contesto={pagina:string;mandante_id:string|null;cliente:string;ordin
 export type Invio=Contesto & {id:string;tipo:Tipo;criticita:'normale'|'bloccante';titolo:string;descrizione:string;immagine:string|null}
 export type Ticket=Omit<Invio,'immagine'> & {
  numero:string;autore:string;creata_il:string;aggiornata_il:string;mandante:string|null;stato:Stato;revisione:number;
- allegata:boolean;avvisata:boolean
+ allegata:boolean;avvisata:boolean;esportazioni:number|null
 }
 export type Elenco={dati:Ticket[];altre:boolean;gestore:boolean}
 export const codiceTicket=(numero:string)=>'AP-'+numero.padStart(6,'0')

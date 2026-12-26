@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react'
+import {useRead} from '../hooks/useRead'
+import {useState} from 'react'
 import {variazione,scontiStorici} from '../lib/storico'
 import {dateIt} from '../lib/order-entry'
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
@@ -8,11 +9,6 @@ type Activity={ordini:{numero:string;data_ordine:string;stato:string;valuta:stri
 const decimal=(v:string|number,d=2)=>Number(v).toLocaleString('it-IT',{minimumFractionDigits:d,maximumFractionDigits:d})
 const labels:Record<string,string>={netto:'Netto concordato',speciale_pct:'Sconto speciale',speciale_netto:'Prezzo speciale',minima:'Minimo quantità',promo_pct:'Promozione %',promo_netto:'Promozione a netto',fattura:'Fatture',nota_credito:'Note di credito',da_classificare:'Da classificare'}
 const valueLabel=(tipo:string,n:number)=>tipo.endsWith('_pct')?decimal(n)+'%':tipo==='minima'?String(n):decimal(n,3)
-function useRead<T>(request:Request,path:string){
- const [state,setState]=useState<{path:string;data?:T;error?:string}>({path:''})
- useEffect(()=>{let active=true;void request<T>(path).then(data=>{if(active)setState({path,data})}).catch(e=>{if(active)setState({path,error:e instanceof Error?e.message:'Consultazione non disponibile'})});return()=>{active=false}},[path,request])
- return state.path===path?state:{path}
-}
 function Loading({error}:{error?:string}){return error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Caricamento…</p>}
 type SalesPage={dati:(Hist & {stato:string})[];altre:boolean;dal:string;al:string}
 type SalesProps={request:Request;q:string;cliente:string;articolo:string;attuale?:{netto:number;um:string}}
@@ -56,11 +52,12 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesP
  </>
 }
 
-export function ArticleHistory({request,q,cliente,articolo,attuale}:{attuale?:{netto:number;um:string};request:Request;q:string;cliente:string;articolo:string}){
- const [ambito,setAmbito]=useState('cliente'),[confronto,setConfronto]=useState('articolo'),[offset,setOffset]=useState(0)
+export function ArticleHistory({request,q,cliente,articolo,attuale,ambitoFisso}:{ambitoFisso?:'cliente'|'mandante';attuale?:{netto:number;um:string};request:Request;q:string;cliente:string;articolo:string}){
+ const [scelta,setAmbito]=useState('cliente'),[confronto,setConfronto]=useState('articolo'),[offset,setOffset]=useState(0)
+ const ambito=ambitoFisso??scelta
  const {data,error}=useRead<{dati:Hist[];altre:boolean}>(request,'/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&ambito='+ambito+'&confronto='+confronto+'&offset='+offset)
  const pages=data&&<div className="ap-actions"><button className="ap-secondary" disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Precedente</button><button className="ap-secondary" disabled={!data.altre} onClick={()=>setOffset(offset+50)}>Successiva</button></div>
- return <><div className="ap-consult-filters"><fieldset><legend>Ambito</legend>{[['cliente','Cliente attuale'],['mandante','Tutti i clienti del mandante']].map(([v,t])=><button key={v} className={ambito===v?'ap-primary':'ap-secondary'} aria-pressed={ambito===v} onClick={()=>{setAmbito(v);setOffset(0)}}>{t}</button>)}</fieldset><fieldset><legend>Confronto</legend>{[['articolo','Stesso articolo'],['famiglia','Altri articoli della famiglia']].map(([v,t])=><button key={v} className={confronto===v?'ap-primary':'ap-secondary'} aria-pressed={confronto===v} onClick={()=>{setConfronto(v);setOffset(0)}}>{t}</button>)}</fieldset></div>
+ return <>{!ambitoFisso&&<div className="ap-consult-filters"><fieldset><legend>Ambito</legend>{[['cliente','Cliente attuale'],['mandante','Tutti i clienti del mandante']].map(([v,t])=><button key={v} className={ambito===v?'ap-primary':'ap-secondary'} aria-pressed={ambito===v} onClick={()=>{setAmbito(v);setOffset(0)}}>{t}</button>)}</fieldset><fieldset><legend>Confronto</legend>{[['articolo','Stesso articolo'],['famiglia','Altri articoli della famiglia']].map(([v,t])=><button key={v} className={confronto===v?'ap-primary':'ap-secondary'} aria-pressed={confronto===v} onClick={()=>{setConfronto(v);setOffset(0)}}>{t}</button>)}</fieldset></div>}
  {!data?<Loading error={error}/>:<>{pages}{!data.dati.length?<p>Nessun ordine storico corrispondente. Il confronto per famiglia richiede una famiglia associata a catalogo.</p>:<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Data / ordine','Articolo',...(ambito==='mandante'?['Cliente']:[]),'Q.tà','Listino','Sconti','Netto unit.','Importo storico',...(confronto==='articolo'&&attuale?['Variazione']:[])].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.dati.map((h,i)=><tr key={i}><td>{dateIt(h.data_ordine)}<small className="ap-muted block">{h.numero}</small></td><td><strong>{h.codice_snapshot}</strong><small className="ap-muted block">{h.descrizione_snapshot}</small></td>{ambito==='mandante'&&<td>{h.cliente_nome??'—'}</td>}<td>{Number(h.quantita)} {h.um}</td><td className="ap-num">{decimal(h.listino_unitario,3)}</td><td>{scontiStorici(h.sconti_sequenza)}</td><td className="ap-num">{formatPrice(h.netto_unitario)} {h.valuta}</td>
  <td className="ap-num">{decimal(h.importo)} {h.valuta}</td>
  {confronto==='articolo'&&attuale&&<td className="ap-num">{variazione(attuale,h)}</td>}</tr>)}</tbody></table></div>}{pages}</>}

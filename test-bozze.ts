@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -106,8 +106,11 @@ try{
  await check('sconto manuale senza diritto',calc(manual,'limited'),403)
  const man=await check<CalcoloBozza>('sconto manuale autorizzato',calc(manual),200)
  assert.equal(man.righe[0].netto,3.002);assert.equal(man.righe[0].importo,36.02)
+ await db.query("INSERT INTO agenzia.famiglie_articoli VALUES ($1,$2,'Famiglia prova 1','Legenda A'),($3,$4,'Famiglia prova 1','Legenda B')",[a,ma,b,mb])
  const lookup='/api/articoli?mandante='+ma+'&q=tEtIc'
  for(const [suffix,count] of [['',3],['&codice=002',1]] as const)assert.equal((await check<{dati:unknown[]}>('filtro '+suffix,call(lookup+suffix),200)).dati.length,count)
+ const catalogo=await check<{dati:RigaStorica[]}>('legenda della sola mandante selezionata',call(lookup+'&codice=001'),200)
+ assert.equal(catalogo.dati[0].descrizione_famiglia,'Legenda A')
  const endpoint=prices.replace('listini-articolo','scaglioni')
  const fasce=[{tipo:'extra',soglia:10,valore:10},{tipo:'netto',soglia:20,valore:61.5},{tipo:'sconto',soglia:30,valore:42}]
  const visuali=fasce.map(f=>({...f,soglia:String(f.soglia),valore:String(f.valore).replace('.',',')})).reverse()
@@ -183,6 +186,7 @@ try{
  const retry=await check<BozzaSalvata>('retry idempotente',save(body),201)
  assert.equal(retry.numero,saved.numero)
  const open=await check<BozzaSalvata>('lettura bozza persistita',call(url('/'+saved.id)),200)
+ assert.deepEqual(open.famiglie?.[id(81)],{detail:'Famiglia prova 1',descrizioneFamiglia:'Legenda A'})
  assert.deepEqual(open.dati,data());assert.equal(open.calcolo.imponibile,1470)
  await check('lettore puo consultare',call(url('/'+saved.id),'GET','reader'),200)
  await check('altra agenzia non vede la bozza',call(url('/'+saved.id,mb),'GET','other'),404)
@@ -206,6 +210,8 @@ try{
  assert.equal((await db.query<{n:number}>("SELECT count(*)::int AS n FROM agenzia.audit WHERE azione LIKE 'bozza.%'")).rows[0].n,2);ok('audit solo per salvataggi riusciti')
  const righe=await check<{dati:RigaStorica[]}>('collegamento articoli per modifica',call('/api/ordini/'+id(51)+'/righe'),200)
  assert.equal(righe.dati[0].articolo_id,id(81))
+ assert.equal(righe.dati[0].famiglia,'Famiglia prova 1')
+ assert.equal(righe.dati[0].descrizione_famiglia,'Legenda A');ok('famiglia presente in ordine e bozza riaperta')
  const ordine=await check<CalcoloBozza>('ricalcolo modifica',calc(data()),200)
  await check('cliente originale protetto',save({...body,id:id(51),dati:{...data(),cliente_id:id(42)}}),400)
  await check('modifica collegata',save({...body,id:id(51),versione_calcolo:ordine.versione_calcolo}),201)

@@ -11,7 +11,7 @@ const u=id(71),reader=id(72),other=id(73)
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
-  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql','db/migrations/010_codici_cliente.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+  for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql','db/migrations/010_codici_cliente.sql','db/migrations/015_famiglie.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
   await db.query("UPDATE agenzia.clienti_mandanti SET pagamento='Termine storico' WHERE id=$1",[cma])
   await db.exec(await readFile(new URL('./db/migrations/012_condizioni_clienti.sql',import.meta.url),'utf8'))
   await db.query("INSERT INTO agenzia.mandanti(id,agenzia_id,codice,nome) VALUES ($1,$2,'TEST-C','Mandante C')",[mc,a])

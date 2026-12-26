@@ -22,13 +22,14 @@ const nuova=z.object({
  tipo:z.enum(Object.keys(tipiSegnalazione)),criticita:z.enum(['normale','bloccante']),titolo:z.string().trim().min(1).max(150),
  descrizione:z.string().trim().min(1).max(5000),immagine:immagine.nullable()
 }).strict()
+const esportazione=z.object({id:z.uuid(),tickets:z.array(z.uuid()).min(1).max(5000)}).strict()
 const modifica=z.object({id:z.uuid(),revisione:z.number().int().positive().max(2147483646),
  azione:z.union([stato,z.literal('cancella')])}).strict()
 
 export async function segnalazioniApi(db:ScopedQuery,req:Request,url:URL,user:Record<string,unknown>){
  const {utente_id,agenzia_id,nome}=user
  if(req.method!=='GET'&&req.headers.get('content-type')?.split(';')[0]!=='application/json')return fail('Formato non valido',415)
- if(req.method==='POST'){
+ if(req.method==='POST'&&!url.searchParams.has('esportazione')){
   const parsed=nuova.safeParse(await req.json().catch(()=>null))
   if(!parsed.success)return fail('Verifica i campi e il formato dello screenshot. Il limite è 300 KB.')
   const b=parsed.data
@@ -48,6 +49,21 @@ export async function segnalazioniApi(db:ScopedQuery,req:Request,url:URL,user:Re
   return prior.rows.length?json(prior.rows[0]):fail('Verifica le tue segnalazioni prima di riprovare.',409)
  }
  const gestore=!!(await db.query('SELECT 1 FROM agenzia.gestori_segnalazioni WHERE agenzia_id=$1 AND utente_id=$2',[agenzia_id,utente_id])).rows.length
+ if(req.method==='POST'){
+  if(!gestore)return fail('Accesso negato',403)
+  const parsed=esportazione.safeParse(await req.json().catch(()=>null))
+  if(!parsed.success)return fail('Esportazione non valida')
+  const {id,tickets}=parsed.data
+  // Non registrare un lotto parziale se un ticket è stato annullato nel frattempo.
+  const result=await db.query(`WITH inclusi AS (
+    SELECT id FROM agenzia.segnalazioni WHERE agenzia_id=$1 AND id=ANY($2::uuid[]) AND annullata_il IS NULL
+   ), inseriti AS (
+    INSERT INTO agenzia.esportazioni_segnalazioni(segnalazione_id,esportazione_id)
+    SELECT id,$3 FROM inclusi WHERE (SELECT count(*) FROM inclusi)=cardinality($2::uuid[])
+    ON CONFLICT DO NOTHING RETURNING segnalazione_id
+   ) SELECT count(*)::int AS totale FROM inclusi`,[agenzia_id,tickets,id])
+  return result.rows[0].totale===tickets.length?json({registrata:true}):fail('Elenco non aggiornato',409)
+ }
  if(req.method==='PUT'){
   if(!gestore)return fail('Accesso negato',403)
   const parsed=modifica.safeParse(await req.json().catch(()=>null))
@@ -73,7 +89,8 @@ export async function segnalazioniApi(db:ScopedQuery,req:Request,url:URL,user:Re
   return row?json(row):fail('Segnalazione non disponibile',404)
  }
  const result=await db.query(`SELECT id,numero::text AS numero,autore,creata_il,aggiornata_il,mandante_id,mandante,pagina,cliente,ordine,tipo,criticita,titolo,descrizione,
-     immagine IS NOT NULL AS allegata,stato,revisione,avviso_inviato_il IS NOT NULL AS avvisata
+     immagine IS NOT NULL AS allegata,stato,revisione,avviso_inviato_il IS NOT NULL AS avvisata,
+     CASE WHEN $2::boolean THEN (SELECT count(*)::int FROM agenzia.esportazioni_segnalazioni e WHERE e.segnalazione_id=s.id) END AS esportazioni
    FROM agenzia.segnalazioni s WHERE agenzia_id=$1 AND ($2::boolean OR utente_id=$3) AND annullata_il IS NULL
     AND ($4::text IS NULL OR stato=$4) AND ($5::bigint IS NULL OR s.numero<$5) AND ($6::text IS NULL OR criticita=$6)
    ORDER BY s.numero DESC LIMIT 26`,[agenzia_id,registro,utente_id,filtro||null,prima||null,criticita||null])

@@ -8,7 +8,7 @@ import {PGlite} from '@electric-sql/pglite'
 import {createApi,type WithIdentity} from './server/api'
 import {nuovaBozza,type CalcoloBozza,type BozzaSalvata,type DatiBozza} from './src/lib/bozze'
 import {pdfBozza} from './src/lib/pdf-bozza'
-import {insertAt,fingerprint} from './src/lib/order-entry'
+import {insertAt,fingerprint,sortRows} from './src/lib/order-entry'
 import {mkdirSync,writeFileSync} from 'node:fs'
 
 const db=new PGlite()
@@ -92,6 +92,23 @@ try{
  assert.deepEqual(insertAt(['a','c'],'b',1),{rows:['a','b','c'],index:1})
  assert.deepEqual(insertAt(['a'],'b',null),{rows:['a','b'],index:1})
  assert.notEqual(fingerprint(data()),fingerprint(data('4')));ok('inserimento posizionale e invalidazione anteprima')
+ const fam={[id(81)]:{detail:' 0981 '},[id(82)]:{detail:'981'},[id(83)]:{detail:'20'},[id(84)]:{detail:' '}}
+ const rows=[84,81,82,85,81,83].map((n,i)=>data(String(i+1),id(n)).righe[0])
+ const grouped=sortRows(rows,fam,'famiglia')
+ assert.deepEqual(grouped.map(r=>r.quantita),['6','2','5','3','1','4'])
+ assert.deepEqual(rows.map(r=>r.quantita),['1','2','3','4','5','6'])
+ assert.equal(sortRows(grouped,fam,'famiglia'),grouped)
+ assert.equal(sortRows(rows,{},'famiglia'),rows)
+ ok('Shift+F2: codici con zeri distinti, ordine stabile, righe senza famiglia in coda')
+ const codes={[id(81)]:{code:'A10'},[id(82)]:{code:'A2'},[id(83)]:{code:'B1'}}
+ const byCode=sortRows(rows,codes,'codice')
+ assert.deepEqual(byCode.map(r=>r.quantita),['3','2','5','6','1','4'])
+ assert.equal(sortRows(byCode,codes,'codice'),byCode)
+ const quantities=['10','2.1','','2.10','1.25','non valida'].map((qty,i)=>data(qty,id(81+i)).righe[0])
+ const byQty=sortRows(quantities,{},'quantita')
+ assert.deepEqual(byQty,[4,1,3,0,2,5].map(i=>quantities[i]))
+ assert.equal(sortRows(byQty,{},'quantita'),byQty)
+ ok('Shift+F2: codici alfanumerici, quantità decimali, parità stabili e righe incomplete')
  const below=await check<CalcoloBozza>('sotto minima separata dal prezzo',calc(data('4')),200)
  assert.equal(below.righe[0].netto,90);assert.equal(below.imponibile,352.8);assert.equal(below.minime_rispettate,false)
  const threshold=await check<CalcoloBozza>('sotto soglia promo',calc(data('19')),200)
@@ -255,6 +272,21 @@ try{
  assert.deepEqual((await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows,historical)
  assert.deepEqual((await (await call('/api/ordini/'+id(51)+'/righe')).json() as {dati:RigaStorica[]}).dati,originali)
  ok('riordino lascia intatte testata, righe e bozza collegata')
+ const mixed={...data(),righe:[data('1',id(83)).righe[0],manual.righe[0],data('2',id(83)).righe[0],data().righe[0]]}
+ const before=await check<CalcoloBozza>('calcolo prima del raggruppamento',calc(mixed),200)
+ const mixedId=id(706)
+ await check('salvataggio con famiglie alternate',save({id:mixedId,revisione:0,dati:mixed,versione_calcolo:before.versione_calcolo}),201)
+ const draft=await check<BozzaSalvata>('riapertura con famiglie da catalogo',call(url('/'+mixedId)),200)
+ const sorted={...draft.dati,righe:sortRows(draft.dati.righe,draft.famiglie??{},'famiglia')}
+ assert.deepEqual(sorted.righe,[1,3,0,2].map(i=>mixed.righe[i]))
+ const after=await check<CalcoloBozza>('ricalcolo per famiglia',calc(sorted),200)
+ assert.equal(after.imponibile,before.imponibile)
+ assert.deepEqual(after.righe,[1,3,0,2].map(i=>before.righe[i]))
+ await check('salvataggio ordine per famiglia',save({id:mixedId,revisione:draft.revisione,dati:sorted,versione_calcolo:after.versione_calcolo}),200)
+ const reopened=await check<BozzaSalvata>('riapertura dopo Shift+F2 e salvataggio',call(url('/'+mixedId)),200)
+ assert.deepEqual(reopened.dati,sorted)
+ assert.equal(sortRows(reopened.dati.righe,reopened.famiglie??{},'famiglia'),reopened.dati.righe)
+ ok('righe ripetute, quantità, sconto manuale, prezzi e imponibile conservati')
  const ditte='/api/mandanti'
  const listaDitte=async (user:string)=>((await (await call(ditte+'?bozze=1','GET',user)).json()) as {dati:Mandante[]}).dati
  const iniziali=await listaDitte('editor')

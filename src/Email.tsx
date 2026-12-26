@@ -42,9 +42,10 @@ function destinatario(id:string,name:string,c:Rubrica):Recipient{
 }
 export type BozzaMail={people:Recipient[];subject:string;body:string;files:File[]}
 type ArchivioMail={ditte:Ditta[];archivioBozze:Map<string,BozzaMail>}
-export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,ditte=[],archivioBozze}:Base&Partial<ArchivioMail>&{extra?:React.ReactNode;ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
+export function Compose({campagna,revisionePromo,mandante,request,ordine,nome,lock,onDone,onBusy,extra,ditte=[],archivioBozze}:Base&Partial<ArchivioMail>&{campagna?:string;revisionePromo?:number;extra?:React.ReactNode;ordine?:BozzaSalvata;nome:string;lock:(v:boolean)=>void;onDone?:()=>void;onBusy?:(v:boolean)=>void}){
  const ref=useRef<HTMLInputElement>(null),running=useRef(false),key=useRef(crypto.randomUUID())
- const draft=archivioBozze?.get(mandante)
+ const chiave=campagna?mandante+':'+campagna+':'+revisionePromo:mandante
+ const draft=archivioBozze?.get(chiave)
  const [repo,openRepo]=useState(false),[choices,decide]=useState<Scelta[]>([]),[retry,retrySave]=useState(false)
  const [info,notify]=useState(draft?'Bozza ripresa dalla sessione corrente.':'')
  const [people,set]=useState<Recipient[]>(draft?.people??[]),[config,configure]=useState<Page>(),[files,attach]=useState<File[]>(draft?.files??[])
@@ -54,7 +55,7 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,d
  const [changed,dirty]=useState(!!draft)
  useUscita(!ordine&&changed&&!done&&archivioBozze?{nome:'Documentazione promozionale/commerciale',occupato:busy,
   nota:'La bozza e gli allegati restano disponibili per questa mandante finché non aggiorni o chiudi la pagina. Nessuna email sarà inviata.',
-  salva:esci=>{archivioBozze.set(mandante,{people,files,subject,body});esci()},scarta:()=>{archivioBozze.delete(mandante)}}:null)
+  salva:esci=>{archivioBozze.set(chiave,{people,files,subject,body});esci()},scarta:()=>{archivioBozze.delete(chiave)}}:null)
  useEffect(()=>{
   if(!changed||done||ordine)return
   const stop=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''}
@@ -108,7 +109,7 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,d
    for(const [i,p] of people.entries()){
     try{
      const r=await request<{stato:string}>(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      id:i===0?key.current:crypto.randomUUID(),cliente:p.id,destinatario:p.email.trim(),oggetto:subject,testo:body,
+      campagna,revisionePromo,id:i===0?key.current:crypto.randomUUID(),cliente:p.id,destinatario:p.email.trim(),oggetto:subject,testo:body,
       ordine:ordine?{id:ordine.id,revisione:ordine.revisione}:null,allegati,modalita:config.modalita,confermato:true
      })})
      if(r.stato==='simulata'||r.stato==='accettata')success=true
@@ -117,7 +118,7 @@ export function Compose({mandante,request,ordine,nome,lock,onDone,onBusy,extra,d
     }catch(e){fail(p.name+': '+err(e)+' Operazione interrotta. Verifica il registro prima di riprovare.');if(!i&&e instanceof Error&&e.message.startsWith('Allega PDF')){preview(false);return}break}
    }
    if(success)await registra()
-   archivioBozze?.delete(mandante);finish(true);dirty(false);onDone?.()
+   archivioBozze?.delete(chiave);finish(true);dirty(false);onDone?.()
   }catch(e){fail(err(e));preview(false)}finally{wait(false);running.current=false}
  }
  const repoButton=!ordine&&!review&&!done&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>openRepo(true)}><FolderOpen size={16}/> Repository documenti</button>

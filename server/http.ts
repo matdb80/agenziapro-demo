@@ -11,7 +11,7 @@ if (!process.env.VITE_NEON_AUTH_URL || process.env.VITE_NEON_AUTH_URL !== proces
 const db = connectPostgres(process.env.DATABASE_URL ?? '')
 const api = createApi(db.withIdentity, createAuthenticator(process.env.NEON_AUTH_BASE_URL ?? ''),channelFromEnv(process.env))
 const root = resolve('dist')
-const types: Record<string,string> = { '.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2' }
+const types: Record<string,string> = { '.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.gz':'application/octet-stream','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2' }
 const server = createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Referrer-Policy','no-referrer')
@@ -25,7 +25,7 @@ const server = createServer(async (req,res) => {
       if(method==='POST'||method==='PUT'){
         const chunks:Buffer[]=[];let size=0
         const limite=method==='POST'&&req.headers.authorization
-          ? url.pathname==='/api/segnalazioni'?460000
+          ? ['/api/segnalazioni','/api/campagne'].includes(url.pathname)?460000
             : ['/api/email','/api/repository'].includes(url.pathname)?14100000
             : ['/api/bozze','/api/bozze/calcola'].includes(url.pathname)?MAX_BYTE_BOZZA:24000
           : 24000

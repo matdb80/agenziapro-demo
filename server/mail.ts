@@ -7,7 +7,7 @@ const input=z.object({
  id:z.uuid(),cliente:z.uuid(),destinatario:z.email().max(254),oggetto:z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
  testo:z.string().trim().min(1).max(12000),ordine:z.object({id:z.uuid(),revisione:z.number().int().positive()}).strict().nullable(),
  allegati:z.array(fileSchema).max(8),
- confermato:z.literal(true),modalita:z.enum(['simulata','reale'])
+ campagna:z.uuid().optional(),revisionePromo:z.int().positive().optional(),confermato:z.literal(true),modalita:z.enum(['simulata','reale'])
 }).strict()
 type FileData={filename:string;content:string}
 type Message={to:string;subject:string;text:string;attachments:FileData[]}
@@ -59,6 +59,9 @@ export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIden
   if(!(b.ordine?user.bozze:user.scrivi))return fail('Accesso negato',403)
   const cliente=(await db.query('SELECT ragione_sociale FROM agenzia.clienti_mandanti WHERE mandante_id=$1 AND id=$2 AND attivo',[m,b.cliente])).rows[0]
   if(!cliente)return fail('Cliente non disponibile',404)
+  if(b.campagna&&(b.ordine||!(await db.query(`SELECT id FROM agenzia.campagne WHERE mandante_id=$1 AND id=$2
+   AND stato='attiva' AND revisione=$3 AND ($4 OR al>=(now() AT TIME ZONE 'Europe/Rome')::date)`,
+   [m,b.campagna,b.revisionePromo??null,!channel])).rows.length))return fail('Campagna modificata o non disponibile. Riaprila prima di preparare un altro invio.',409)
   let numero=null
   const files=b.allegati
   if(b.ordine){
@@ -70,9 +73,9 @@ export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIden
    files.push({filename:'Conferma-B-'+numero+'-rev-'+order.revisione+'.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')})
   }
   const state=channel?'in_corso':'simulata'
-  const result=await db.query(`INSERT INTO agenzia.invio_email(id,agenzia_id,mandante_id,cliente_id,utente_id,operatore,cliente_nome,mittente,destinatario,oggetto,testo,allegati,bozza_id,revisione,numero,stato)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16) ON CONFLICT(id) DO NOTHING RETURNING id`,
-   [b.id,user.agenzia_id,m,b.cliente,user.utente_id,user.nome,cliente.ragione_sociale,mittente,b.destinatario,b.oggetto,b.testo,JSON.stringify(files.map(f=>({nome:f.filename,byte:Buffer.byteLength(f.content,'base64')}))),b.ordine?.id??null,b.ordine?.revisione??null,numero,state])
+  const result=await db.query(`INSERT INTO agenzia.invio_email(id,agenzia_id,mandante_id,cliente_id,utente_id,operatore,cliente_nome,mittente,destinatario,oggetto,testo,allegati,bozza_id,revisione,numero,stato,campagna_id)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17) ON CONFLICT(id) DO NOTHING RETURNING id`,
+   [b.id,user.agenzia_id,m,b.cliente,user.utente_id,user.nome,cliente.ragione_sociale,mittente,b.destinatario,b.oggetto,b.testo,JSON.stringify(files.map(f=>({nome:f.filename,byte:Buffer.byteLength(f.content,'base64')}))),b.ordine?.id??null,b.ordine?.revisione??null,numero,state,b.campagna??null])
   if(!result.rows.length)return fail('Richiesta già registrata. Controlla il registro prima di riprovare.',409)
   if(!channel)return json({stato:state},201)
   return {id:b.id,channel,message:{to:b.destinatario,subject:b.oggetto,text:b.testo,attachments:files}}

@@ -1,0 +1,204 @@
+.ap-promo .promo-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 14px;
+  padding: 16px;
+}
+.promo-name {
+  grid-column: span 2;
+}
+.ap-promo .ap-table small {
+  display: block;
+  color: #526b86;
+  white-space: normal;
+  max-width: 380px;
+  overflow-wrap: anywhere;
+}
+.ap-promo .ap-table td {
+  vertical-align: top;
+}
+.ap-promo .ap-kpi strong {
+  font-size: clamp(18px, 2vw, 28px);
+  overflow-wrap: anywhere;
+}
+.ap-promo .ap-page-heading h1 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ap-promo .ap-page-heading > div,
+.ap-promo .ap-actions select,
+.ap-promo .ap-actions input {
+  max-width: 100%;
+}
+.ap-promo .promo-rows {
+  max-height: 58vh;
+}
+.ap-promo .promo-rows th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.ap-promo .promo-rows td {
+  padding: 9px 6px;
+}
+.ap-promo .promo-rows input {
+  width: 93px;
+  padding: 7px;
+}
+.ap-promo .promo-rows td:nth-child(2) input {
+  width: 150px;
+}
+.ap-promo .promo-rows small {
+  max-width: 180px;
+  margin-top: 3px;
+}
+.ap-promo .promo-bad {
+  background: #fff4ef;
+}
+.ap-promo .promo-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #d5deeb;
+}
+.promo-tabs button {
+  font-weight: 650;
+  font-size: 13px;
+  padding: 10px 12px;
+  color: #57708f;
+  border-bottom: 3px solid transparent;
+}
+.promo-tabs button[aria-pressed='true'] {
+  color: #1e59ae;
+  border-color: #1e59ae;
+}
+.promo-box,
+.ap-promo-tip {
+  background: #edf5ff;
+  border: 1px solid #cee2f5;
+  border-radius: 8px;
+  color: #174e83;
+  padding: 14px;
+}
+.ap-promo-tip {
+  padding: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 6px 0 0;
+  white-space: normal;
+}
+.ap-promo input[type='checkbox'] {
+  accent-color: #1461bd;
+}
+.ap-promo .ap-total-bar {
+  justify-content: space-between;
+}
+@media (min-width: 761px) {
+  .ap-shell .ap-sidebar {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+@media (max-width: 540px) {
+  .ap-promo .promo-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ap-promo .ap-total-bar {
+    position: sticky;
+    bottom: 0;
+  }
+  .promo-tabs button {
+    padding: 8px 6px;
+  }
+  .ap-promo .promo-fields input {
+    max-width: 100%;
+  }
+}
+
+.ap-promo fieldset.ap-work {
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+@media (min-width: 1150px) {
+  .ap-promo .promo-fields {
+    grid-template-columns: minmax(210px, 2fr) repeat(2, minmax(140px, 1fr)) repeat(2, minmax(100px, 0.7fr)) minmax(
+        115px,
+        0.8fr
+      );
+  }
+  .promo-name {
+    grid-column: auto;
+  }
+}
+@media (max-width: 640px) {
+  .ap-promo .ap-total-bar {
+    position: static;
+  }
+  .ap-promo .promo-rows {
+    max-height: unset;
+    overflow: visible;
+  }
+  .ap-promo .promo-rows thead {
+    display: none;
+  }
+  .ap-promo .promo-rows table,
+  .ap-promo .promo-rows tbody {
+    display: block;
+  }
+  .ap-promo .promo-rows tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid #dfe6ef;
+  }
+  .ap-promo .promo-rows td {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    white-space: normal;
+  }
+  .ap-promo .promo-rows td input,
+  .ap-promo .promo-rows td:nth-child(2) input,
+  .ap-promo .promo-rows td select {
+    width: 100%;
+  }
+  .ap-promo .promo-rows td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .ap-promo .promo-rows td:nth-child(1):before {
+    content: 'Riga ';
+  }
+  .ap-promo .promo-rows td:last-child {
+    grid-row: 1;
+    grid-column: 2;
+    text-align: right;
+  }
+  .ap-promo .promo-rows td:nth-child(2),
+  .ap-promo .promo-rows td:nth-child(7) {
+    grid-column: 1/-1;
+  }
+  .ap-promo .promo-rows td:before {
+    font-size: 12px;
+    color: #516684;
+    font-weight: 600;
+  }
+  .ap-promo .promo-rows td:nth-child(2):before {
+    content: 'Codice';
+  }
+  .ap-promo .promo-rows td:nth-child(3):before {
+    content: 'Listino €';
+  }
+  .ap-promo .promo-rows td:nth-child(4):before {
+    content: 'Tipo promo';
+  }
+  .ap-promo .promo-rows td:nth-child(5):before {
+    content: 'Da quantità';
+  }
+  .ap-promo .promo-rows td:nth-child(6):before {
+    content: 'Valore';
+  }
+}

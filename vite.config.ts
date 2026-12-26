@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from "path"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
@@ -6,7 +7,14 @@ import { inspectAttr } from 'kimi-plugin-inspect-react'
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
-  plugins: [inspectAttr(), react()],
+  plugins: [inspectAttr(), react(), {
+    name: 'agenziapro-ocr',
+    generateBundle() {
+      for (const asset of ['tesseract.js/dist/worker.min.js','tesseract.js-core/tesseract-core-lstm.wasm.js','@tesseract.js-data/ita/4.0.0_best_int/ita.traineddata.gz']) {
+        this.emitFile({ type:'asset', fileName:'ocr/'+path.basename(asset), source:readFileSync(path.resolve(__dirname,'node_modules',asset)) })
+      }
+    },
+  }],
   server: {
     port: 3000,
   },

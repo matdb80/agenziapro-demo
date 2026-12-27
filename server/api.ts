@@ -1,3 +1,4 @@
+import {promemoriaApi} from './promemoria'
 import {preferiti} from './preferiti'
 import {consultaCondizioni,indicatori} from './indicatori'
 import {movimentiArticolo} from './movimenti-articolo'
@@ -47,7 +48,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const link=!!authenticate&&url.pathname==='/api/preferiti'
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
-    const aree = [...(authenticate?['/api/condizioni-cliente','/api/panoramica','/api/statistiche-clienti','/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
+    const aree = [...(authenticate?['/api/promemoria','/api/condizioni-cliente','/api/panoramica','/api/statistiche-clienti','/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
@@ -58,7 +59,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    const write = (link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/promemoria','/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
     if (!link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
@@ -67,6 +68,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       const identity = authenticate ? await authenticate(header) : match ? hashToken(match[1]) : null
       if (!identity) return json({ error: 'Accesso richiesto' }, 401)
       if(authenticate&&url.pathname==='/api/repository')return await repositoryApi(request,url,identity,withSession as WithIdentity<C|string>)
+      if(authenticate&&url.pathname==='/api/promemoria')return await promemoriaApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       if(url.pathname==='/api/email')return await mailApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       return await (withSession as WithIdentity<C | string>)(identity, async db => {
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')

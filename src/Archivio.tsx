@@ -1,3 +1,4 @@
+import {Promemoria} from './Promemoria'
 import {CustomerArticleSales} from './components/CommercialLookup'
 import {ArticleCard,FamilyCode} from './components/ArticleCard'
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from './components/ui/dialog'
@@ -22,7 +23,7 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
   return()=>{live=false}
  },[id,request])
  return <tr className="ap-inline" id={'righe-'+id}><td colSpan={6}>
-  <div className="ap-actions"><strong>Ordine {numero} · Righe ordine ({rows?.length??'…'}) · Originale</strong>
+  <div className="ap-actions"><strong>Ordine {numero} · Righe ordine ({rows?.length??'…'}) · Originale</strong><Promemoria origine={{tipo:'ordine',id}} label={'ordine '+numero}/>
   {riordina&&!!rows?.length&&<button type="button" className="ap-primary" onClick={()=>riordina(rows)}>Crea nuova bozza</button>}</div>
   {riordina&&!!rows?.length&&<p className="ap-muted">Copia articoli e quantità con la data di oggi. La nuova bozza usa le condizioni attuali e lascia invariato l’originale.</p>}
   {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:
@@ -34,7 +35,7 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
       onClick={e=>{ultimo.current=e.currentTarget;storico(r)}}><History size={18}/></button>}
    {mandante.articoli&&mandante.clienti&&r.articolo_id?
     <button type="button" className="ap-text-btn ap-code-link" title="Apri scheda articolo" onClick={e=>{ultimo.current=e.currentTarget;apri(r)}}>{r.codice_snapshot}</button>
-    :<b title={r.articolo_id?'Scheda non abilitata':'Articolo non collegato al catalogo'}>{r.codice_snapshot}</b>}</div></td><td>{r.descrizione_snapshot}{r.famiglia&&<> <FamilyCode codice={r.famiglia} descrizione={r.descrizione_famiglia}/></>}</td>
+    :<b title={r.articolo_id?'Scheda non abilitata':'Articolo non collegato al catalogo'}>{r.codice_snapshot}</b>}<Promemoria origine={{tipo:'riga',id:r.id,ordine:id}} label={'riga '+r.codice_snapshot+' ordine '+numero}/></div></td><td>{r.descrizione_snapshot}{r.famiglia&&<> <FamilyCode codice={r.famiglia} descrizione={r.descrizione_famiglia}/></>}</td>
    <td>{Number(r.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {r.um}</td>
    <td className="ap-num">{prezzo(r.listino_unitario,3)} {valuta}</td><td>{scontoRigaStorica(r)}</td>
    <td className="ap-num">{prezzo(r.netto_unitario,3)} {valuta}</td><td className="ap-num">{prezzo(r.importo,2)} {valuta}</td></tr>)}</tbody></table>}
@@ -69,7 +70,7 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
    const id=dati.righe[i].articolo_id
    return [id,{id,code:r.codice_snapshot,name:r.descrizione_snapshot,detail:r.famiglia??undefined,descrizioneFamiglia:r.descrizione_famiglia}]
   }))
-  start({...o,id:riordino?crypto.randomUUID():o.id,riordino,dati,names,
+  start({...o,id:riordino?crypto.randomUUID():o.id,riordino,dati,names,righeOriginali:rows.map(r=>r.id),
     client:{id:o.cliente_mandante_id,code:o.codice_cliente,name:o.ragione_sociale}})
  }
  function riordina(o:Doc,rows:Riga[]){
@@ -141,7 +142,7 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  {!!page.dati.length&&<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Numero','Cliente','Data',orders?'Stato':'Natura','Imponibile',''].map(c=><th key={c}>{c}</th>)}</tr></thead>
  <tbody>{page.dati.map(r=><Fragment key={r.id}>
  <tr data-seg-ordine={selected===r.id?r.numero:undefined} data-seg-cliente={selected===r.id?r.codice_cliente:undefined} className={(orders?'ap-click ':'')+(selected===r.id?'ap-open-row':'')} onClick={orders?e=>{last.current=e.currentTarget.querySelector('button');void modifica(r)}:undefined}>
- <td>{orders?<button type="button" className="ap-text-btn" aria-label={(allowed?'Modifica ordine ':'Apri ordine ')+r.numero}>{r.numero}</button>:<strong>{r.numero}</strong>}
+ <td>{orders?<button type="button" className="ap-text-btn" aria-label={(allowed?'Modifica ordine ':'Apri ordine ')+r.numero}>{r.numero}</button>:<strong>{r.numero}</strong>}{orders&&<Promemoria origine={{tipo:'ordine',id:r.id}} label={'ordine '+r.numero}/>}
  {r.bozza_numero&&<span className="ap-tag block">Bozza B-{r.bozza_numero} · rev. {r.bozza_rev}</span>}</td><td>{r.ragione_sociale??'—'}</td>
  <td>{dateIt(r.data_ordine??r.data_documento??'')}</td><td><span className="ap-tag">{(r.stato??r.natura??'').replaceAll('_',' ')}</span></td>
  <td className="ap-num">{Number(r.imponibile).toLocaleString('it-IT',{minimumFractionDigits:2})} {r.valuta}</td>

@@ -1,0 +1,11 @@
+button.ap-prom-trigger{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;flex:0 0 32px;width:32px;height:32px;padding:0;margin-inline:3px;color:#226271;border-radius:8px}
+.ap-prom-trigger:hover:not(:disabled){background:#e2f2f3}
+.ap-dialog.ap-prom{max-width:min(550px,calc(100vw - 24px))!important;max-height:92dvh;gap:12px!important}
+.ap-prom h2{display:flex;align-items:center;gap:9px;padding-right:24px}
+.ap-prom-rif{padding:12px 14px;border-left:3px solid #337880;background:#ecf5f6;overflow-wrap:anywhere;font-size:14px;border-radius:5px}
+.ap-prom-rif small{display:block;color:#31646d;font-weight:600;margin-bottom:4px}
+.ap-prom-rif div:first-of-type{font-weight:700}
+.ap-prom-fields{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.ap-prom-fields :is(input,textarea,select){width:100%;border:1px solid #ccdbe2;padding:9px;border-radius:6px;color:#17263d;font:400 15px/1.45 system-ui;background:white}
+.ap-prom-fields textarea{resize:vertical;min-height:80px}
+@media (max-width:540px){.ap-dialog.ap-prom{padding:16px}.ap-prom-fields :is(input,textarea,select){font-size:16px}.ap-prom .ap-actions{flex-wrap:wrap}}

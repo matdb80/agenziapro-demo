@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -271,6 +271,62 @@ try{
  await check('lettore non salva',save(body,'reader'),403)
  const saved=await check<BozzaSalvata>('salvataggio sintetico',save(body),201)
  assert.equal(saved.revisione,1);assert.deepEqual(saved.dati,data())
+ {
+  await db.exec(`CREATE SCHEMA neon_auth;
+   CREATE TABLE neon_auth."user"(id text PRIMARY KEY,email text,"emailVerified" boolean,banned boolean);
+   INSERT INTO neon_auth."user" VALUES ('editor','editor@example.org',true,false),('limited','limited@example.org',true,false),
+   ('other','other@example.org',true,false),('reader','reader@example.org',true,false)`)
+  const path='/api/promemoria?mandante='+ma+'&tipo='
+  const ordine=path+'ordine&id='+id(51),art=path+'articolo&id='+id(81),draft=path+'bozza&id='+saved.id+'&revisione=1'
+  const rid=(await db.query<{id:string}>('select id from agenzia.righe_ordine where ordine_id=$1 and posizione=1',[id(51)])).rows[0].id
+  const riga=path+'riga&id='+rid+'&ordine='+id(51)
+  type Preview=import('./src/lib/promemoria').AnteprimaPromemoria
+  await check('promemoria anonimo',call(art,'GET',''),401)
+  await check('promemoria senza permessi cliente',call(ordine,'GET','reader'),403)
+  await check('promemoria altra agenzia',call(ordine,'GET','other'),403)
+  await check('riga di altro ordine',call(riga.replace(id(51),id(52))),409)
+  await check('articolo altra mandante',call(path+'articolo&id='+id(84)),409)
+  await check('revisione cambiata',call(draft+'0'),409)
+  await check('riga bozza inesistente',call(draft+'&posizione=12'),409)
+  const av=await check<Preview>('articolo senza cliente',call(art),200)
+  assert.equal(av.cliente,'');assert.equal(av.modalita,'simulata')
+  assert.deepEqual(av.destinatari.map(d=>d.id),[u,limited]);assert.ok(!JSON.stringify(av).includes('@'))
+  const ac=await check<Preview>('articolo con cliente',call(art+'&clienteId='+id(41)),200)
+  const ov=await check<Preview>('ordine con cliente',call(ordine),200)
+  assert.ok(ov.cliente);assert.equal(ac.cliente,ov.cliente)
+  const bv=await check<Preview>('bozza con cliente e rev.',call(draft+'&posizione=1'),200)
+  assert.equal(bv.cliente,saved.calcolo.cliente.nome);assert.match(bv.riferimenti.join(' '),/rev. 1.*Riga 1/)
+  const rv=await check<Preview>('singola riga originale',call(riga),200)
+  assert.equal(rv.cliente,ov.cliente);assert.match(rv.riferimenti.join(' '),/TEST-001.*Riga 1.*0001-A.*2 pz/)
+  const dati={id:id(890),versione:av.versione,cliente:'Cliente manuale',note:'Verificare consegna',destinatario:limited,modalita:'simulata',confermato:true}
+  for(const datiErrati of [{note:' '},{cliente:''},{confermato:false},{destinatario:'outside@example.org'},{riferimenti:['testo falso']}]){
+   await check('dati promemoria non validi',call(art,'POST','editor',{...dati,...datiErrati}),400)
+  }
+  await check('utente esterno escluso',call(art,'POST','editor',{...dati,destinatario:other}),403)
+  await check('fonte cambiata',call(ordine,'POST','editor',dati),409)
+  await check('cambio modalità',call(art,'POST','editor',{...dati,modalita:'reale'}),409)
+  await db.exec(`UPDATE neon_auth."user" SET "emailVerified"=false WHERE id='limited'`)
+  await check('email non più verificata',call(art,'POST','editor',dati),403)
+  await db.exec(`UPDATE neon_auth."user" SET "emailVerified"=true WHERE id='limited'`)
+  const sim=await check<{stato:string}>('simulazione con nome libero',call(art,'POST','editor',dati),201)
+  assert.equal(sim.stato,'simulata')
+  await check('nessun doppio invio',call(art,'POST','editor',dati),409)
+  assert.equal((await withIdentity('limited',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,0)
+  const messages:{to:string;text:string;subject:string}[]=[]
+  const reale=createApi(withIdentity,async()=> 'editor',{agency:a,mandante:ma,from:'test@example.org',async send(_,msg){
+   messages.push(msg)
+   if(messages.length===2)throw Error('timeout')
+   return {stato:'accettata',ricevuta:'ok'}
+  }})
+  const run=(n:number)=>reale(new Request('https://test.invalid'+riga,{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({...dati,id:id(n),cliente:'Nome corretto',versione:rv.versione,modalita:'reale'})}))
+  assert.equal((await check<{stato:string}>('consegna con trasporto fittizio',run(891),201)).stato,'accettata')
+  assert.equal(messages[0].to,'limited@example.org');assert.match(messages[0].text,/Nome corretto[\s\S]*TEST-001[\s\S]*0001-A[\s\S]*Verificare consegna/)
+  await check('invio ripetuto escluso',run(891),409)
+  assert.equal((await check<{stato:string}>('esito incerto',run(892),201)).stato,'incerto')
+  assert.equal(messages.length,2)
+  assert.deepEqual((await db.query<{stato:string}>('select stato from agenzia.promemoria order by id')).rows.map(r=>r.stato),['simulata','accettata','incerto'])
+ }
  const pdf=pdfBozza(saved,'Mandante sintetico A')
  assert.equal(pdf.getNumberOfPages(),1);assert.ok(pdf.output().includes('BOZZA DI COLLAUDO'));ok('PDF usa snapshot persistito e watermark')
  const longData={...saved,dati:{...saved.dati,note:'Nota sintetica '.repeat(130)},calcolo:{...saved.calcolo,righe:Array.from({length:40},(_,i)=>({...saved.calcolo.righe[0],codice:'TEST-'+(i+1),descrizione:'Descrizione estesa della riga con dettagli commerciali '.repeat(3)}))}}

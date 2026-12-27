@@ -1,3 +1,4 @@
+import {Promemoria} from '../Promemoria'
 import {useRef,useState} from 'react'
 import OrderLookup,{type LookupItem} from './OrderLookup'
 import {cercaClienti} from '../lib/ricerca'
@@ -65,8 +66,9 @@ export function ArticleCard({request,q,cliente,nomeCliente,articolo,anno,chiudi,
  const annoRif=anno??Number(data?.oggi.slice(0,4))
  const listino=elenco.find(l=>l.anno===annoRif)
  return <div className="ap-article-card">
+  {data&&catalogo&&<div><strong>{data.codice}</strong><Promemoria origine={{tipo:'articolo',id:articolo,clienteId:corrente||undefined}} label={'articolo '+data.codice}/></div>}
   {data&&!catalogo&&<header>
-   <h3><span>{data.codice}</span> · {data.descrizione}</h3>
+   <h3><span>{data.codice}</span><Promemoria origine={{tipo:'articolo',id:articolo,clienteId:corrente||undefined}} label={'articolo '+data.codice}/> · {data.descrizione}</h3>
    <p className="ap-muted">Famiglia · {data.famiglia||'Non indicata'}{data.descrizione_famiglia&&' · '+data.descrizione_famiglia}</p>
   </header>}
   {riga&&<div className="ap-article-head ap-article-row">

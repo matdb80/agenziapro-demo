@@ -1,3 +1,4 @@
+import {Promemoria} from './Promemoria'
 import {useUscita} from './lib/uscita'
 import {ArticleCard} from './components/ArticleCard'
 import {ArticlePrices} from './components/CommercialLookup'
@@ -258,10 +259,10 @@ export default function Anagrafiche({iniziale,chiudi,mandante,commerciale,tipo,s
         onKeyDown:(e:React.KeyboardEvent<HTMLTableRowElement>)=>{
           if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!busy&&!e.repeat){riga.current=e.currentTarget;scheda(r)}}
         },
-      })}>{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td></>:<><td className="p-2"><strong className="ap-code-link">{r.codice}</strong></td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
+      })}>{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td></>:<><td className="p-2"><strong className="ap-code-link">{r.codice}</strong><Promemoria origine={{tipo:'articolo',id:r.id}} label={'articolo '+r.codice}/></td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
       {articolo&&<Dialog open onOpenChange={v=>{if(!v)scheda(undefined)}}>
        <DialogContent className="ap-dialog ap-dialog-wide" onCloseAutoFocus={e=>{e.preventDefault();riga.current?.focus()}}>
-        <DialogTitle>Scheda articolo · {articolo.codice}</DialogTitle>
+        <DialogTitle>Scheda articolo · {articolo.codice}{!commerciale&&<Promemoria origine={{tipo:'articolo',id:articolo.id}} label={'articolo '+articolo.codice}/>}</DialogTitle>
         <DialogDescription>{articolo.descrizione}</DialogDescription>
         {commerciale?<ArticleCard request={request} q={'?mandante='+mandante} cliente="" articolo={articolo.id} chiudi={()=>scheda(undefined)}/>:
           <ArticlePrices request={request} q={'?mandante='+mandante} cliente="" articolo={articolo.id} anno={new Date().getFullYear()}/>}

@@ -14,6 +14,9 @@ type FileData={filename:string;content:string}
 type Message={to:string;subject:string;text:string;attachments:FileData[]}
 type Receipt={stato:'accettata'|'errore'|'incerto';ricevuta:string|null}
 export type Channel={from:string;agency:string;mandante:string;send:(id:string,m:Message)=>Promise<Receipt>}
+export function canalePer(transport:Channel|null,agency:unknown,mandante:unknown){
+ return transport&&transport.agency===agency&&transport.mandante===mandante?transport:null
+}
 export function channelFromEnv(env:NodeJS.ProcessEnv):Channel|null{
  const {AP_EMAIL_MODE:mode,AP_EMAIL_FROM:from,AP_EMAIL_RESEND_KEY:key,AP_EMAIL_AGENCY:agency,AP_EMAIL_MANDANTE:mandante}=env
  if(mode!=='reale'||!key||!from||!z.email().safeParse(from).success||!agency||!mandante)return null
@@ -49,7 +52,7 @@ export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIden
    agenzia.puo_compilare_bozza(i.agenzia_id,d.id) AS bozze FROM agenzia.identita_corrente() i,agenzia.mandanti_correnti() d
    WHERE d.id=$1 AND agenzia.puo_leggere(i.agenzia_id,d.id,'clienti.leggi')`,[m])).rows[0]
   if(!user)return fail('Accesso negato',403)
-  const channel=transport&&transport.agency===user.agenzia_id&&transport.mandante===m?transport:null
+  const channel=canalePer(transport,user.agenzia_id,m)
   const modalita=channel?'reale':'simulata',mittente=channel?.from??'Collaudo'
   if(!b){
    const rows=(await db.query(`SELECT id,cliente_nome,istante,operatore,mittente,destinatario,oggetto,testo,allegati,numero,revisione,stato FROM agenzia.invio_email
@@ -99,11 +102,14 @@ export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIden
   return {id:b.id,channel,message:{to:b.destinatario,subject:b.oggetto,text:b.testo,attachments:files}}
  },posting)
  if(ready instanceof Response)return ready
+ return consegna(session,identity,ready,'invio_email')
+}
+export async function consegna<C>(session:WithIdentity<C>,identity:C,ready:{id:string;channel:Channel;message:Message},registro:'invio_email'|'promemoria'){
  // Il registro è già persistito: nessuna transazione aperta durante la chiamata esterna.
  let receipt:Receipt
- try{receipt=await ready.channel.send(ready.id,ready.message)}catch{receipt={stato:'incerto',ricevuta:null}}
+ try{receipt=await ready.channel.send(registro==='promemoria'?'promemoria-'+ready.id:ready.id,ready.message)}catch{receipt={stato:'incerto',ricevuta:null}}
  try{
-  const result=await session(identity,db=>db.query('UPDATE agenzia.invio_email SET stato=$2,ricevuta=$3 WHERE id=$1 AND stato=\'in_corso\' RETURNING id',[ready.id,receipt.stato,receipt.ricevuta]),true)
+  const result=await session(identity,db=>db.query('UPDATE agenzia.'+registro+' SET stato=$2,ricevuta=$3 WHERE id=$1 AND stato=\'in_corso\' RETURNING id',[ready.id,receipt.stato,receipt.ricevuta]),true)
   if(!result.rows.length)return json({stato:'incerto'})
  }catch{return json({stato:'incerto'})}
  return json({stato:receipt.stato},201)

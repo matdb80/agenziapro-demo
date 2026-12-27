@@ -24,7 +24,8 @@ const server = createServer(async (req,res) => {
       let body:string|undefined
       if(method==='POST'||method==='PUT'){
         const chunks:Buffer[]=[];let size=0
-        const limite=method==='POST'&&req.headers.authorization
+        const limite=method==='PUT'&&req.headers.authorization&&url.pathname==='/api/segnalazioni'?460000:
+        method==='POST'&&req.headers.authorization
           ? ['/api/segnalazioni','/api/campagne'].includes(url.pathname)?460000
             : ['/api/email','/api/repository'].includes(url.pathname)?14100000
             : ['/api/bozze','/api/bozze/calcola'].includes(url.pathname)?MAX_BYTE_BOZZA:24000

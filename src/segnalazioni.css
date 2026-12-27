@@ -7,10 +7,37 @@
 .ap-shell .sg-trigger:hover{background:#00583d;box-shadow:0 4px 15px #113e4380}
 .ap-shell .ap-footer{padding-right:84px;min-height:84px}
 .ap-shell .ap-total-bar{padding-right:82px}
-.ap-dialog.sg-panel{font-size:14px;max-height:min(90dvh,940px);gap:12px!important;overscroll-behavior:contain}
-.sg-panel>*{flex-shrink:0;min-width:0}
-.sg-panel [data-slot=dialog-title]{font-size:21px;padding-right:24px}
-.sg-panel [data-slot=dialog-description]{margin-top:-6px;color:#516c7a}
+.ap-dialog.sg-panel{
+ position:fixed;z-index:95;translate:none;transform:none;animation:none;transition:none;
+ max-width:min(570px,calc(100vw - 24px))!important;max-height:min(85dvh,900px);
+ padding:0;gap:0!important;overflow:hidden;font-size:14px;border:1px solid #bdd0d9;
+ border-radius:14px;box-shadow:0 12px 42px #082c4538,0 2px 6px #082c4512;
+}
+.ap-dialog.sg-panel.sg-ampia{max-width:min(930px,calc(100vw - 24px))!important}
+.ap-dialog.sg-panel.sg-ridotta{max-width:min(296px,calc(100vw - 24px))!important}
+.sg-barra{display:flex;align-items:center;padding:5px 8px;background:#144d68;color:white;gap:4px;flex:none}
+.sg-barra [data-slot=dialog-title]{font-size:17px;flex:1;min-width:0}
+.sg-barra button{display:flex;align-items:center;justify-content:center;min-height:36px;min-width:36px;border-radius:7px}
+.sg-barra button:hover{background:#ffffff24}
+.sg-barra button:focus-visible{outline:2px solid white;outline-offset:-1px}
+.sg-barra button.sg-presa{justify-content:flex-start;gap:8px;width:100%;padding-left:4px;touch-action:none;user-select:none;cursor:grab}
+.sg-barra button.sg-presa:active{cursor:grabbing}
+.sg-barra .sg-presa svg{opacity:.8}
+.sg-contenuto{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 20px 20px}
+.sg-contenuto[hidden],.sg-contenuto>div[hidden]{display:none}
+.sg-panel [data-slot=dialog-description]{margin:0 0 10px;color:#516c7a;overflow-wrap:anywhere}
+.sg-panel .sg-tabs{margin-bottom:14px}
+.sg-conferma{color:#12654f;margin-bottom:10px;font-weight:600}
+.sg-export{background:#eef6fa;border:1px solid #d5e5ee;padding:12px;border-radius:10px;display:grid;gap:10px}
+.sg-export-actions{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:10px}
+.sg-export small{display:block;color:#486474}
+.sg-riga{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.sg-riga>input{flex:none;accent-color:var(--agenda-blue);width:18px;height:18px;cursor:pointer;margin-top:18px}
+.sg-riga>input:disabled{cursor:default}
+.sg-riga .sg-record{flex:1}
+.sg-riga:has(>input:checked) .sg-record{border-color:#68a4bd;background:#f3fafd}
+.sg-modifica{justify-self:start}
+.sg-registro .ap-text-btn{justify-self:start;overflow-wrap:anywhere;text-align:left}
 .sg-tabs{display:flex;gap:6px;border-bottom:1px solid #d5e0e6}
 .sg-tabs button{font-weight:650;color:#50697b;padding:8px 12px;border-bottom:3px solid transparent}
 .sg-tabs button[aria-pressed=true]{color:var(--agenda-blue);border-color:var(--agenda-blue)}
@@ -51,7 +78,11 @@
 @media(max-width:640px){
  .ap-shell .sg-trigger{width:46px;height:46px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}
  .ap-shell .ap-total-bar{padding-right:64px}
- .sg-panel{padding:16px}
+ .sg-contenuto{padding:12px}
+ .sg-barra button{min-height:40px;min-width:40px}
+ .sg-riga{gap:6px}
+ .sg-panel .sg-tabs button{font-size:13px;padding:7px}
+ .sg-export .sg-filters button{max-width:100%}
  .sg-tabs button{padding:7px 10px}
  .sg-form input,.sg-form select,.sg-form textarea{font-size:16px;padding:8px}
  .sg-shot{flex-wrap:wrap;gap:7px}

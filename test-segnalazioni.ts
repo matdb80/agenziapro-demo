@@ -9,7 +9,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql','db/migrations/015_famiglie.sql','db/migrations/016_scheda_esportazioni.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql','db/migrations/015_famiglie.sql','db/migrations/016_scheda_esportazioni.sql','db/migrations/019_modifica_segnalazioni.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -118,5 +118,57 @@ try{
  const secondo=tutti.clienti.find(c=>c.codice==='0002')!
  assert.equal(secondo.condizioni[0].valore,42);assert.equal(secondo.fasce[0].valore,8)
  assert.equal((await check<Scheda>('paginazione condizioni',call(tutte+'&offset=1'),200)).clienti.length,1)
+ const nuovo={...input,id:id(950),criticita:'normale'}
+ await check('ticket da correggere',post(nuovo),201)
+ const correzione={id:nuovo.id,revisione:1,azione:'correggi',tipo:'funzione',criticita:'bloccante',titolo:'Corretto',descrizione:'Nuovo testo',immagine:null}
+ const correggi=(rev=1,who='reader',extra={})=>call(url,'PUT',who,{...correzione,revisione:rev,...extra})
+ const personale=async()=>((await (await call(url,'GET','reader')).json()).dati[0])
+ assert.equal((await personale()).modificabile,true)
+ await check('altri utenti esclusi',correggi(1,'limited'),409)
+ await check('altra agenzia esclusa',correggi(1,'other'),409)
+ await check('autore e contesto non alterabili',correggi(1,'reader',{ordine:'altro'}),400)
+ await check('stato non ammesso nella correzione',correggi(1,'reader',{stato:'nuova'}),400)
+ await check('foto non valida in modifica',correggi(1,'reader',{immagine:'abc'}),400)
+ await check('autore corregge titolo, descrizione, allegato, tipo e criticità',correggi(),200)
+ const rettificata=await personale()
+ assert.equal(rettificata.titolo,'Corretto');assert.equal(rettificata.descrizione,'Nuovo testo')
+ assert.equal(rettificata.autore,'Reader');assert.equal(rettificata.ordine,nuovo.ordine)
+ assert.equal(rettificata.allegata,false);assert.equal(rettificata.criticita,'bloccante')
+ await check('conflitto in modifica',correggi(),409)
+ await db.query('UPDATE agenzia.segnalazioni SET avviso_preso_il=now() WHERE id=$1',[nuovo.id])
+ assert.equal((await personale()).modificabile,false)
+ await check('avviso in invio',correggi(2),409)
+ await db.query('UPDATE agenzia.segnalazioni SET avviso_inviato_il=now(),avviso_preso_il=NULL WHERE id=$1',[nuovo.id])
+ await check('avviso inviato blocca anche il gestore',correggi(2,'editor'),409)
+ const altro={...nuovo,id:id(951)}
+ await post(altro)
+ await check('gestore corregge una segnalazione della sua agenzia',correggi(1,'editor',{id:altro.id,immagine:image,criticita:'normale'}),200)
+ await check('presa in carico',call(url,'PUT','editor',{id:altro.id,azione:'in_lavorazione',revisione:2}),200)
+ await check('in lavorazione non modificabile',correggi(3,'reader',{id:altro.id}),409)
+ await check('cancellata non modificabile',correggi(3,'editor',{id:input.id}),409)
+ for(let i=0;i<27;i++)await post({...nuovo,id:id(960+i),immagine:null})
+ const selezione=url+'?selezione=inedite'
+ const scarica=(body:unknown,who='editor')=>call(url+'?scarica=1','POST',who,body)
+ await check('conteggio riservato',call(selezione,'GET','reader'),403)
+ const snap=await check<{totale:number;fino:string}>('conteggio oltre la prima pagina',call(selezione),200)
+ assert.equal(snap.totale,29)
+ const scelta={modo:'inedite',fino:snap.fino,escluse:[altro.id]}
+ await check('download riservato',scarica(scelta,'reader'),403)
+ await check('download altra agenzia',scarica(scelta,'other'),409)
+ await post({...nuovo,id:id(997)})
+ type FileSegnalazioni={dati:{id:string;immagine?:string;esportazioni:number}[]}
+ const gruppo=await check<FileSegnalazioni>('unico file con esclusioni, senza nuove righe successive',scarica(scelta),200)
+ assert.equal(gruppo.dati.length,28)
+ assert.equal(new Set(gruppo.dati.map(r=>r.id)).size,28)
+ assert.ok(gruppo.dati.every(r=>!('immagine' in r)&&r.esportazioni===0))
+ assert.ok(!gruppo.dati.some(r=>[input.id,id(702),altro.id,id(997)].includes(r.id)))
+ await check('stessa selezione non esportata due volte',scarica(scelta),409)
+ await check('ticket nuovo già esportato non correggibile',correggi(1,'reader',{id:id(965)}),409)
+ assert.equal((await (await call(selezione)).json()).totale,2)
+ const sceltaSingola=await check<FileSegnalazioni>('selezione manuale solo mai esportate',scarica({modo:'scelte',ids:[altro.id,id(965),id(965)]}),200)
+ assert.deepEqual(sceltaSingola.dati.map(r=>r.id),[altro.id])
+ const elenco=await check<FileSegnalazioni>('esportazione filtrata ancora disponibile',scarica({modo:'elenco',criticita:'',stato:'in_lavorazione'}),200)
+ assert.deepEqual(elenco.dati.map(r=>r.id),[altro.id])
+ assert.equal(elenco.dati[0].esportazioni,1)
  console.log('SEGNALAZIONI: '+checks+' controlli superati')
 }finally{await db.close()}

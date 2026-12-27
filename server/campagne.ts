@@ -47,14 +47,18 @@ export async function campagneApi(db: ScopedQuery, req: Request, url: URL, m: st
     )
   }
   if (url.searchParams.get('catalogo') === '1') {
-    // Anche i codici senza listino devono restare ricercabili nel modello.
-    // Il controllo della campagna verifica il listino solo sulle righe compilate.
+    const anno =
+      url.searchParams.get('anno') ??
+      new Intl.DateTimeFormat('it-IT', {
+        year: 'numeric',
+        timeZone: 'Europe/Rome',
+      }).format(new Date())
+    if (!/^\d{4}$/.test(anno) || Number(anno) < 2000 || Number(anno) > 2100) return fail('Controlla l’anno di listino.')
     const catalogo = await db.query(
-      `SELECT codice, descrizione FROM agenzia.articoli
-       WHERE agenzia_id=$1 AND mandante_id=$2 ORDER BY codice`,
-      [a, m],
+      'SELECT codice, descrizione, listino::float8 FROM agenzia.catalogo_promo($1,$2) ORDER BY codice',
+      [m, Number(anno)],
     )
-    return json({ dati: catalogo.rows })
+    return json({ anno: Number(anno), dati: catalogo.rows })
   }
   const id = url.searchParams.get('id')
   if (id !== null && !z.uuid().safeParse(id).success) return fail('Identificativo non valido')

@@ -42,6 +42,7 @@ try {
     'db/migrations/013_bozze_estese.sql',
     'db/migrations/015_famiglie.sql',
     'db/migrations/017_campagne.sql',
+    'db/migrations/018_catalogo_promo.sql',
   ])
     await db.exec(await readFile(new URL('./' + name, import.meta.url), 'utf8'))
   await db.query(
@@ -112,19 +113,40 @@ try {
   const save = (label: string, dati: unknown, azione = 'salva') => check<Verifica>(label, post(dati, azione), 200)
   await check('anonimo', call(path, 'GET', ''), 401)
   await check('nessun diritto catalogo', call(path, 'GET', 'reader'), 403)
-  const catalogo = path + '&catalogo=1'
+  const catalogo = path + '&catalogo=1&anno=2026'
   await check('modello riservato', call(catalogo, 'GET', 'reader'), 403)
   await check('modello di un’altra agenzia', call(catalogo, 'GET', 'other'), 403)
-  const modello = await check<{ dati: { codice: string; descrizione: string }[] }>(
-    'catalogo ordinato della sola mandante selezionata',
-    call(catalogo),
-    200,
-  )
+  await check('anno listino non valido', call(catalogo.replace('2026', '2101')), 400)
+  for (const who of ['other', 'reader']) {
+    const negato = await withIdentity(who, (tx) => tx.query('SELECT * FROM agenzia.catalogo_promo($1, 2026)', [ma]))
+    assert.equal(negato.rows.length, 0)
+  }
+  ok('la funzione rispetta agenzia, mandante e permessi')
+  const modello = await check<{
+    anno: number
+    dati: { codice: string; descrizione: string; listino: number | null }[]
+  }>('catalogo ordinato della sola mandante selezionata', call(catalogo), 200)
   assert.deepEqual(
     modello.dati.map((x) => x.codice),
     ['0001-A', '0002-A', '0003-A'],
   )
-  assert.deepEqual(modello.dati[0], { codice: '0001-A', descrizione: 'Articolo sintetico A1' })
+  assert.equal(modello.anno, 2026)
+  assert.deepEqual(modello.dati[0], { codice: '0001-A', descrizione: 'Articolo sintetico A1', listino: 100 })
+  const precedente = await check<typeof modello>(
+    'listino dell’anno scelto',
+    call(catalogo.replace('2026', '2025')),
+    200,
+  )
+  assert.equal(precedente.anno, 2025)
+  assert.equal(precedente.dati[0].listino, 90)
+  assert.equal(precedente.dati[1].listino, 6.003)
+  const assente = await check<typeof modello>(
+    'anno senza listino, nessun prezzo sostitutivo',
+    call(catalogo.replace('2026', '2024')),
+    200,
+  )
+  assert.equal(assente.dati.length, 3)
+  assert.ok(assente.dati.every((r) => r.listino === null))
   await db.query(
     `INSERT INTO agenzia.articoli(agenzia_id,mandante_id,codice,descrizione)
     SELECT $1,$2,'SENZA-' || i,'Prova' FROM generate_series(1,501) i`,
@@ -132,18 +154,22 @@ try {
   )
   const completo = await check<typeof modello>('catalogo oltre 500, anche senza listino', call(catalogo), 200)
   assert.equal(completo.dati.length, 504)
+  assert.equal(completo.dati[3].listino, null)
   const articoli = Array.from({ length: 9993 }, (_, i) => ({
     codice: String(i + 1).padStart(6, '0'),
     descrizione: 'Prova <A> & B',
+    listino: i === 1 ? null : 15.665,
   }))
-  const file = unzipSync(creaExcel(ma, articoli))
+  const file = unzipSync(creaExcel(ma, articoli, 2026))
   const xml = strFromU8(file['xl/worksheets/sheet1.xml'])
   assert.match(xml, /r="A2" s="1" t="inlineStr".*?>000001</)
   assert.ok(xml.includes('Prova &lt;A&gt; &amp; B'))
-  assert.ok(xml.includes('ref="A1:F9994"') && xml.includes('>009993<'))
+  assert.ok(xml.includes('ref="A1:G9994"') && xml.includes('>009993<'))
+  assert.ok(xml.includes('Listino 2026 €') && xml.includes('<c r="C2" s="7"><v>15.665</v></c>'))
+  assert.ok(xml.includes('<c r="C3" s="7"/>') && xml.includes('sqref="D2:D10494"'))
   assert.ok(strFromU8(file['xl/workbook.xml']).includes(ma))
   ok('modello filtrabile con codici come testo, descrizioni e mandante')
-  const colonne = riconosci({
+  const vecchieColonne = riconosci({
     A: 'Codice',
     B: 'Descrizione',
     C: 'Tipo promo',
@@ -151,22 +177,33 @@ try {
     E: 'Netto unitario €',
     F: 'Extra (punti %)',
   })
+  const colonne = riconosci({
+    A: 'Codice',
+    B: 'Descrizione',
+    C: 'Listino 2026 €',
+    D: 'Tipo promo',
+    E: 'Da quantità',
+    F: 'Netto unitario €',
+    G: 'Extra (punti %)',
+  })
+  assert.equal(colonne.listino, 'C')
   const righeExcel = articoli.map((art, i) => ({
     n: i + 2,
-    celle: { A: art.codice, B: art.descrizione, C: '', D: '', E: '', F: '' },
+    celle: { A: art.codice, B: art.descrizione, C: String(art.listino ?? ''), D: '', E: '', F: '', G: '' },
   }))
   assert.throws(() => condizioni(righeExcel, colonne), /Nessuna promo/)
   for (let j = 0; j < 20; j++) {
     const riga = righeExcel[Math.floor((j * 9992) / 19)]
-    if (j % 2) riga.celle.F = '5'
-    else Object.assign(riga.celle, { C: 'netto', D: '20', E: '7,30' })
+    if (j % 2) riga.celle.G = '5'
+    else Object.assign(riga.celle, { D: 'netto', E: '20', F: '7,30' })
   }
   const venti = condizioni(righeExcel, colonne)
   assert.equal(venti.length, 20)
-  assert.deepEqual(venti[0], { codice: '000001', tipo: 'netto', soglia: 20, valore: 7.3, listino: null })
-  assert.deepEqual(venti.at(-1), { codice: '009993', tipo: 'extra', soglia: null, valore: 5, listino: null })
+  assert.deepEqual(venti[0], { codice: '000001', tipo: 'netto', soglia: 20, valore: 7.3, listino: 15.665 })
+  assert.deepEqual(venti.at(-1), { codice: '009993', tipo: 'extra', soglia: null, valore: 5, listino: 15.665 })
   ok('solo 20 righe compilate su 9.993, soglia inclusa e tipo facoltativo')
-  const prova = (celle: Record<string, string>) => condizioni([{ n: 912, celle: { A: '0001-A', ...celle } }], colonne)
+  const prova = (celle: Record<string, string>) =>
+    condizioni([{ n: 912, celle: { A: '0001-A', ...celle } }], vecchieColonne)
   for (const celle of [
     { D: '20' },
     { C: 'netto' },
@@ -203,6 +240,15 @@ try {
   )
   assert.match((await save('sovrapposizione con promo storica', c)).controlli[0].errore!, /già attiva/)
   await db.exec("DELETE FROM agenzia.condizioni_riga WHERE id='" + id(91) + "'")
+  const controllaListino = (prezzo: string) =>
+    condizioni([{ n: 2, celle: { A: r.codice, C: prezzo, F: '7,30' } }], colonne)
+  const cambiato = await save(
+    'listino modificato dopo il download',
+    { ...c, righe: controllaListino('100') },
+    'verifica',
+  )
+  assert.equal(cambiato.controlli[0].errore, 'Listino diverso dal catalogo')
+  assert.ok((await save('listino del modello aggiornato', { ...c, righe: controllaListino('15,66') }, 'verifica')).ok)
   for (const [msg, righe] of Object.entries({
     duplicato: [r, r],
     peggiorativo: [r, { ...r, soglia: 30, valore: 8 }],

@@ -240,7 +240,7 @@ function Dettaglio({
           </p>
         </div>
         <div className="ap-actions">
-          <button className="ap-secondary" onClick={() => esportaPromo(m, c.righe)}>
+          <button className="ap-secondary" onClick={() => esportaPromo(m, c.righe, c.anno)}>
             <Download size={15} />
             Excel
           </button>
@@ -509,6 +509,7 @@ function Dettaglio({
 }
 export default function Campagne(props: Props) {
   const { mandante: m, request, lock } = props
+  const [modelloPronto, avvisa] = useState('')
   const [rows, list] = useState<Testata[]>(),
     [current, select] = useState<Scheda>(),
     [editor, edit] = useState<Campagna>()
@@ -610,8 +611,9 @@ export default function Campagne(props: Props) {
               onClick={async () => {
                 wait(true)
                 fail('')
+                avvisa('')
                 try {
-                  await scaricaModello(request, m)
+                  avvisa(await scaricaModello(request, m, nuovaCampagna().anno))
                 } catch (e) {
                   fail(err(e))
                 } finally {
@@ -622,6 +624,11 @@ export default function Campagne(props: Props) {
               <Download size={16} />
               {busy ? 'Caricamento catalogo…' : 'Scarica modello Excel con tutti i codici'}
             </button>
+          )}
+          {canEdit && (
+            <p role="status" className="ap-muted mt-2">
+              {modelloPronto || 'Il modello usa il listino dell’anno corrente. Per cambiare anno, apri Nuova campagna.'}
+            </p>
           )}
         </div>
       ) : (

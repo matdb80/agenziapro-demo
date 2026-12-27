@@ -85,7 +85,10 @@ const norm = (s: string) =>
 export function riconosci(intestazioni: Celle): Colonne {
   const colonne = {} as Colonne
   for (const k of Object.keys(aliases) as Campo[]) {
-    const matches = Object.keys(intestazioni).filter((lettera) => aliases[k].includes(norm(intestazioni[lettera])))
+    const matches = Object.keys(intestazioni).filter((lettera) => {
+      const nome = norm(intestazioni[lettera])
+      return aliases[k].includes(nome) || (k === 'listino' && /^listino (20\d\d|2100)$/.test(nome))
+    })
     colonne[k] = matches.length === 1 ? matches[0] : ''
   }
   return colonne

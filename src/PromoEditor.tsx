@@ -354,8 +354,7 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                 onClick={() =>
                   void run(async () => {
                     note('Preparazione del catalogo…')
-                    const totale = await scaricaModello(request, m)
-                    note('Modello pronto · ' + totale.toLocaleString('it-IT') + ' articoli di ' + m.nome)
+                    note(await scaricaModello(request, m, d.anno))
                   })
                 }
               >
@@ -390,10 +389,11 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
               />
             </div>
             <p className="ap-muted">
-              Nel modello .xlsx compila solo gli articoli in promo. Scrivi il <strong>netto unitario</strong> in euro
-              oppure i punti di <strong>sconto extra</strong> (5 porta il 30% al 35%). Il tipo si ricava dalla colonna.
-              In <strong>Da quantità</strong> indica il minimo incluso o lascia vuoto per tutte le quantità. Puoi
-              importare anche l’Excel della mandante e verificare le colonne.
+              Il modello .xlsx riporta il <strong>listino {d.anno || 'della campagna'}</strong> in colonna C. Compila
+              solo le righe in promo. Scrivi il <strong>netto unitario</strong> in euro oppure i punti di{' '}
+              <strong>sconto extra</strong> (5 porta il 30% al 35%). Il tipo si ricava dalla colonna. In{' '}
+              <strong>Da quantità</strong> indica il minimo incluso o lascia vuoto per tutte le quantità. Puoi importare
+              anche l’Excel della mandante e verificare le colonne.
             </p>
             {foglio && (
               <ColonneMandante

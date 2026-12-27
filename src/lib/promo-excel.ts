@@ -3,10 +3,18 @@ import type { RigaLetta } from './campagne'
 import type { RequestApp } from './documenti'
 import type { Mandante } from './mandanti'
 
-type Articolo = Pick<RigaLetta, 'codice' | 'descrizione'>
+type Articolo = Pick<RigaLetta, 'codice' | 'descrizione' | 'listino'>
 type Ditta = Pick<Mandante, 'id' | 'nome'>
 type Cella = string | number | null
-const headers = ['Codice', 'Descrizione', 'Tipo promo', 'Da quantità', 'Netto unitario €', 'Extra (punti %)']
+const headers = (anno: number) => [
+  'Codice',
+  'Descrizione',
+  `Listino ${anno} €`,
+  'Tipo promo',
+  'Da quantità',
+  'Netto unitario €',
+  'Extra (punti %)',
+]
 const types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
 const xml = (s: string) => strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + s)
 const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -21,7 +29,7 @@ const escapeXml = (s: string) =>
 function row(n: number, values: Cella[]) {
   const cells = values.map((v, j) => {
     const ref = String.fromCharCode(65 + j) + n
-    const style = n === 1 ? (j >= 2 && j <= 5 ? 3 : 2) : [1, 0, 4, 4, 5, 6, 7][j]
+    const style = n === 1 ? (j >= 3 ? 3 : 2) : [1, 0, 7, 4, 4, 5, 6][j]
     const tag = `<c r="${ref}" s="${style}"`
     if (v === null) return tag + '/>'
     return typeof v === 'number'
@@ -61,38 +69,32 @@ function styles() {
   </styleSheet>`)
 }
 
-function foglio(rows: string[], exportPromo: boolean) {
+function foglio(rows: string[]) {
   const end = Math.min(1048576, rows.length + 500)
-  const widths = [25, 46, 19, 19, 23, 22, ...(exportPromo ? [18] : [])]
+  const widths = [25, 43, 21, 19, 19, 23, 22]
   const cols = widths.map(
     (w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"${j === 0 ? ' style="1"' : ''}/>`,
   )
   return xml(`<worksheet xmlns="${ns}">
     <sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>
     <cols>${cols.join('')}</cols><sheetData>${rows.join('')}</sheetData>
-    <autoFilter ref="A1:${exportPromo ? 'G' : 'F'}${rows.length}"/>
+    <autoFilter ref="A1:G${rows.length}"/>
     <dataValidations count="4">
-      <dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Tipo facoltativo" prompt="Basta compilare Netto oppure Extra. Lascia in bianco le righe fuori promo." sqref="C2:C${end}"><formula1>"netto,extra"</formula1></dataValidation>
-      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Quantità minima inclusa" prompt="Esempio per i pezzi: 20 significa da 20 in su. Vuota per ogni quantità." sqref="D2:D${end}"><formula1>0</formula1></dataValidation>
-      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Prezzo netto unitario" prompt="Scrivi 7,30 per 7,30 € a unità. Lascia vuota la colonna Extra." sqref="E2:E${end}"><formula1>0</formula1></dataValidation>
-      <dataValidation type="decimal" operator="between" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Punti di sconto aggiuntivi" prompt="Scrivi 5 per passare dal 30% al 35%. Lascia vuota la colonna Netto." sqref="F2:F${end}"><formula1>0.01</formula1><formula2>99.99</formula2></dataValidation>
+      <dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Tipo facoltativo" prompt="Basta compilare Netto oppure Extra. Lascia in bianco le righe fuori promo." sqref="D2:D${end}"><formula1>"netto,extra"</formula1></dataValidation>
+      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Quantità minima inclusa" prompt="Esempio per i pezzi: 20 significa da 20 in su. Vuota per ogni quantità." sqref="E2:E${end}"><formula1>0</formula1></dataValidation>
+      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Prezzo netto unitario" prompt="Scrivi 7,30 per 7,30 € a unità. Lascia vuota la colonna Extra." sqref="F2:F${end}"><formula1>0</formula1></dataValidation>
+      <dataValidation type="decimal" operator="between" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Punti di sconto aggiuntivi" prompt="Scrivi 5 per passare dal 30% al 35%. Lascia vuota la colonna Netto." sqref="G2:G${end}"><formula1>0.01</formula1><formula2>99.99</formula2></dataValidation>
     </dataValidations></worksheet>`)
 }
 
-export function creaExcel(mandante: string, articoli: (Articolo | RigaLetta)[], exportPromo = false) {
+export function creaExcel(mandante: string, articoli: (Articolo | RigaLetta)[], anno: number) {
   if (!articoli.length) throw Error('Nessun articolo nel catalogo della mandante.')
   if (articoli.length >= 1048576) throw Error('Il catalogo supera la capienza del foglio Excel.')
-  const rows = [row(1, exportPromo ? [...headers, 'Listino €'] : headers)]
+  const rows = [row(1, headers(anno))]
   articoli.forEach((a, i) => {
-    const values: Cella[] = [a.codice, a.descrizione]
-    if (exportPromo && 'tipo' in a) {
-      values.push(
-        a.tipo,
-        a.soglia,
-        a.tipo === 'netto' ? a.valore : null,
-        a.tipo === 'extra' ? a.valore : null,
-        a.listino,
-      )
+    const values: Cella[] = [a.codice, a.descrizione, a.listino]
+    if ('tipo' in a) {
+      values.push(a.tipo, a.soglia, a.tipo === 'netto' ? a.valore : null, a.tipo === 'extra' ? a.valore : null)
     } else values.push(null, null, null, null)
     rows.push(row(i + 2, values))
   })
@@ -134,7 +136,7 @@ export function creaExcel(mandante: string, articoli: (Articolo | RigaLetta)[], 
           '/styles" Target="styles.xml"/></Relationships>',
       ),
       'xl/styles.xml': styles(),
-      'xl/worksheets/sheet1.xml': foglio(rows, exportPromo),
+      'xl/worksheets/sheet1.xml': foglio(rows),
     },
     { level: 4 },
   )
@@ -148,14 +150,22 @@ function scarica(bytes: Uint8Array, nome: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
 
-export function esportaPromo(m: Ditta, righe: RigaLetta[]) {
-  scarica(creaExcel(m.id, righe, true), 'Articoli-promo')
+export function esportaPromo(m: Ditta, righe: RigaLetta[], anno: number) {
+  scarica(creaExcel(m.id, righe, anno), 'Articoli-promo')
 }
 
-export async function scaricaModello(request: RequestApp, m: Ditta) {
-  const { dati } = await request<{ dati: Articolo[] }>(
-    '/api/campagne?mandante=' + encodeURIComponent(m.id) + '&catalogo=1',
+export async function scaricaModello(request: RequestApp, m: Ditta, anno: number) {
+  if (!Number.isInteger(anno) || anno < 2000 || anno > 2100) throw Error('Controlla l’anno di listino.')
+  const catalogo = await request<{ anno: number; dati: Articolo[] }>(
+    '/api/campagne?mandante=' + encodeURIComponent(m.id) + '&catalogo=1&anno=' + anno,
   )
-  scarica(creaExcel(m.id, dati), 'Modello-promo-' + m.nome.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80))
-  return dati.length
+  if (catalogo.anno !== anno) throw Error('Listino non disponibile per l’anno indicato. Riprova il download.')
+  const dati = catalogo.dati
+  const nome = m.nome.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80)
+  scarica(creaExcel(m.id, dati, anno), `Modello-promo-${nome}-${anno}`)
+  const assenti = dati.filter((a) => a.listino === null).length
+  return (
+    `Listino ${anno} · ${dati.length.toLocaleString('it-IT')} articoli di ${m.nome}` +
+    (assenti ? ` · Prezzo mancante per ${assenti.toLocaleString('it-IT')} codici. Verifica l’anno di listino.` : '')
+  )
 }

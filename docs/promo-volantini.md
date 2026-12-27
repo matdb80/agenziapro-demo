@@ -13,14 +13,17 @@ Selezionare la mandante e aprire **Promo e volantini → Nuova campagna**. La co
 
 ## Trascrivere una promo da un PDF
 
-Scaricare il modello della mandante selezionata. Le colonne A e B contengono tutti i codici come testo e le descrizioni. Usare i filtri per trovare gli articoli. Per una promo su 20 articoli basta compilare le 20 righe interessate, anche distanti tra loro. Non occorre cancellare le altre. Il controllo recupera il prezzo di listino dall’anno della campagna.
+Scegliere l’anno di listino nella campagna e scaricare il modello. Se si scarica il modello dalla pagina senza campagne, viene proposto l’anno corrente. Le colonne A e B contengono tutti i codici della mandante come testo e le descrizioni. Usare i filtri per trovare gli articoli. Per una promo su 20 articoli basta compilare le 20 righe interessate, anche distanti tra loro. Non occorre cancellare le altre.
 
 | Colonna | Cosa inserire |
 | --- | --- |
-| C · Tipo promo | Facoltativo. Se lasciato vuoto, viene dedotto dalla colonna E o F. |
-| D · Da quantità | Minimo incluso. Per esempio, 20 per una promo da 20 pezzi. Vuoto per qualsiasi quantità. |
-| E · Netto unitario € | Prezzo promozionale per unità, per esempio 7,30. Lasciare F vuota. |
-| F · Extra (punti %) | Punti da aggiungere allo sconto di riga. Scrivere 5 per passare dal 30% al 35%. Lasciare E vuota. |
+| C · Listino dell’anno scelto € | Prezzo di anagrafica già compilato. La cella resta vuota quando manca il prezzo per quell’anno. |
+| D · Tipo promo | Facoltativo. Se lasciato vuoto, viene dedotto dalla colonna F o G. |
+| E · Da quantità | Minimo incluso. Per esempio, 20 per una promo da 20 pezzi. Vuoto per qualsiasi quantità. |
+| F · Netto unitario € | Prezzo promozionale per unità, per esempio 7,30. Lasciare G vuota. |
+| G · Extra (punti %) | Punti da aggiungere allo sconto di riga. Scrivere 5 per passare dal 30% al 35%. Lasciare F vuota. |
+
+Il listino è un riferimento. **Controlla righe** confronta i prezzi delle sole righe in promo con il catalogo aggiornato e segnala eventuali differenze. L’importazione lascia invariata l’anagrafica.
 
 Con **Importa Excel** scegliere il modello compilato. Una soglia o un tipo da soli richiedono una correzione. Il messaggio indica la riga del foglio. Per un secondo scaglione copiare la riga in fondo al foglio e cambiare soglia e condizione. Il modello di un’altra mandante viene rifiutato.
 
@@ -45,4 +48,4 @@ Esempio sintetico con listino 15,660 €, sconto di riga 50% e netto 7,300 € d
 
 ## Verifiche tecniche
 
-Applicare la migrazione 017 dopo le precedenti, prima della versione aggiornata del server. Per le prove locali usare `npm run test:campagne`, `npm test`, `npm run lint` e `npm run build`. I test usano PGlite e dati sintetici. Gli asset OCR vengono inclusi durante la build e serviti dalla stessa origine.
+Applicare le migrazioni fino alla 018 inclusa prima della versione aggiornata del server. Per le prove locali usare `npm run test:campagne`, `npm test`, `npm run lint` e `npm run build`. I test usano PGlite e dati sintetici. Gli asset OCR vengono inclusi durante la build e serviti dalla stessa origine.

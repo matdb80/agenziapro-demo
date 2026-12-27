@@ -77,7 +77,7 @@ export function Layout({
             const attiva = paginaAttiva === v.pagina
             return (
               <button
-                key={v.pagina}
+                key={v.pagina} aria-label={v.etichetta}
                 onClick={() => naviga({ pagina: v.pagina } as Vista)}
                 className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium transition ${
                   attiva
@@ -95,7 +95,7 @@ export function Layout({
         <div className="space-y-1 border-t border-primary-foreground/10 p-3">
           {isAdmin && (
             <button
-              onClick={() => setConfermaReset(true)}
+              aria-label="Ripristina dati demo" onClick={() => setConfermaReset(true)}
               className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm text-primary-foreground/60 hover:bg-primary-foreground/10 hover:text-primary-foreground"
             >
               <RotateCcw className="h-4 w-4 shrink-0" />
@@ -112,7 +112,7 @@ export function Layout({
             </div>
             <button
               onClick={logout}
-              title="Esci"
+              aria-label="Esci"
               className="text-primary-foreground/60 hover:text-primary-foreground max-lg:hidden"
             >
               <LogOut className="h-4 w-4" />

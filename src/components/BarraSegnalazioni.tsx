@@ -48,7 +48,7 @@ export default function BarraSegnalazioni({ ridotta, alterna, chiudi, busy }: Pr
         <button
           type="button"
           className="sg-presa"
-          title="Trascina per spostare. Usa le frecce o fai doppio clic per ricentrare."
+          data-tooltip="Trascina per spostare. Usa le frecce o fai doppio clic per ricentrare."
           aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home"
           onPointerDown={(e) => {
             if (!e.isPrimary || e.button !== 0) return
@@ -89,13 +89,13 @@ export default function BarraSegnalazioni({ ridotta, alterna, chiudi, busy }: Pr
       </DialogTitle>
       <button
         type="button"
-        title={ridotta ? 'Ripristina' : 'Riduci'}
+        data-tooltip={ridotta ? 'Ripristina segnalazioni' : 'Riduci segnalazioni'}
         aria-label={ridotta ? 'Ripristina' : 'Riduci'}
         onClick={alterna}
       >
         {ridotta ? <Maximize2 size={17} /> : <Minus size={19} />}
       </button>
-      <button type="button" aria-label="Chiudi segnalazioni" title="Chiudi" disabled={busy} onClick={chiudi}>
+      <button type="button" aria-label="Chiudi segnalazioni" disabled={busy} onClick={chiudi}>
         <X size={19} />
       </button>
     </header>

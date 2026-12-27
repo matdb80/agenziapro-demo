@@ -89,7 +89,7 @@ export function Modale({
           <button
             onClick={onChiudi}
             className="rounded px-2 py-0.5 text-xl leading-none text-primary-foreground/80 hover:bg-white/10"
-            aria-label="Chiudi"
+            aria-label="Chiudi" data-tooltip="Chiudi finestra"
           >
             ×
           </button>

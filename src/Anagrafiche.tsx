@@ -194,8 +194,8 @@ export default function Anagrafiche({iniziale,chiudi,mandante,commerciale,tipo,s
           {key==='note'?<textarea disabled={!scrivi} rows={3} maxLength={max} className="mt-1 w-full rounded border p-2" value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})}/>:<input disabled={!scrivi} readOnly={key==='codice_cliente'} placeholder={key==='codice_cliente'?'Automatico al salvataggio':undefined} required={key==='partita_iva'||key==='ragione_sociale'} type={key==='email'?'email':'text'} maxLength={max} value={editing.dati[key]} onChange={e=>setEditing({...editing,dati:{...editing.dati,[key]:e.target.value}})} className="mt-1 w-full rounded border p-2"/>}
         </label>
         {key==='indirizzo'&&<div className="ap-actions mt-2">
-          {destination?<a className="ap-secondary" target="_blank" rel="noopener noreferrer" aria-label="Mappa · Calcola percorso in Google Maps" title="Calcola percorso in Google Maps" href={'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',destination})}><MapPinned size={17}/> Mappa</a>
-          :<><button type="button" className="ap-secondary" disabled><MapPinned size={17}/> Mappa</button><small>Inserisci indirizzo e città o CAP.</small></>}
+          {destination?<a className="ap-secondary" target="_blank" rel="noopener noreferrer" aria-label="Mappa · Calcola percorso in Google Maps" data-tooltip="Calcola il percorso in Google Maps" href={'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',destination})}><MapPinned size={17}/> Mappa</a>
+          :<><button type="button" className="ap-secondary" data-tooltip="Inserisci indirizzo e città o CAP per aprire la mappa" disabled><MapPinned size={17}/> Mappa</button><small>Inserisci indirizzo e città o CAP.</small></>}
         </div>}
         {key==='email'&&<div className="ap-actions mt-2">
           {scrivi&&<button className={secondary} type="button" disabled={editing.dati.email_referenti.length>=20} onClick={()=>rubrica(true)}>+ Aggiungi referente email</button>}

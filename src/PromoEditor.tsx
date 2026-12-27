@@ -552,7 +552,7 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                         <td>
                           <button
                             className="ap-icon-btn"
-                            title="Aggiungi soglia"
+                            data-tooltip={'Aggiungi una soglia di quantità per la riga '+n}
                             aria-label={'Aggiungi soglia ' + n}
                             onClick={() => add([{ ...r, soglia: null, valore: 0 }])}
                           >
@@ -560,7 +560,7 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                           </button>
                           <button
                             className="ap-icon-btn"
-                            aria-label={'Elimina riga ' + n}
+                            data-tooltip={'Elimina la riga '+n+' dalla promozione'} aria-label={'Elimina riga ' + n}
                             onClick={() => patch({ righe: d.righe.filter((_, j) => i !== j) })}
                           >
                             <Trash2 size={16} />

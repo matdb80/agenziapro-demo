@@ -31,10 +31,10 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
   <tbody>{rows.map(r=><tr key={r.id}><td><div className="ap-line-article">
    {mandante.ordini&&mandante.articoli&&doc.cliente_mandante_id&&r.articolo_id&&
     <button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
-      title="Storico vendite al cliente · ultimi 24 mesi" aria-label={'Storico vendite di '+r.codice_snapshot+' al cliente, ultimi 24 mesi'}
+      data-tooltip="Storico vendite al cliente · ultimi 24 mesi" aria-label={'Storico vendite di '+r.codice_snapshot+' al cliente, ultimi 24 mesi'}
       onClick={e=>{ultimo.current=e.currentTarget;storico(r)}}><History size={18}/></button>}
    {mandante.articoli&&mandante.clienti&&r.articolo_id?
-    <button type="button" className="ap-text-btn ap-code-link" title="Apri scheda articolo" onClick={e=>{ultimo.current=e.currentTarget;apri(r)}}>{r.codice_snapshot}</button>
+    <button type="button" className="ap-text-btn ap-code-link" data-tooltip="Apri la scheda articolo" onClick={e=>{ultimo.current=e.currentTarget;apri(r)}}>{r.codice_snapshot}</button>
     :<b title={r.articolo_id?'Scheda non abilitata':'Articolo non collegato al catalogo'}>{r.codice_snapshot}</b>}<Promemoria origine={{tipo:'riga',id:r.id,ordine:id}} label={'riga '+r.codice_snapshot+' ordine '+numero}/></div></td><td>{r.descrizione_snapshot}{r.famiglia&&<> <FamilyCode codice={r.famiglia} descrizione={r.descrizione_famiglia}/></>}</td>
    <td>{Number(r.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {r.um}</td>
    <td className="ap-num">{prezzo(r.listino_unitario,3)} {valuta}</td><td>{scontoRigaStorica(r)}</td>

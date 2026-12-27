@@ -12,7 +12,7 @@ export function Promemoria({origine,label,disabled=false}:{origine?:OrigineProme
  const apri=useContext(Apri)
  if(!apri)return null
  const titolo=origine?'Aggiungi al promemoria · '+label:'Salva la bozza per aggiungere '+label+' al promemoria'
- return <button type="button" className="ap-icon-btn ap-prom-trigger" title={titolo} aria-label={titolo}
+ return <button type="button" className="ap-icon-btn ap-prom-trigger" data-tooltip={titolo} aria-label={titolo}
   disabled={disabled||!origine} aria-haspopup="dialog" onKeyDown={e=>{if(['Enter',' '].includes(e.key))e.stopPropagation()}}
   onClick={e=>{e.stopPropagation();if(origine)apri({origine,pulsante:e.currentTarget})}}>
   <BellPlus size={17} aria-hidden="true"/>

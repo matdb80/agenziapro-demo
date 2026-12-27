@@ -34,7 +34,7 @@ export default function Segnalazioni(props:Props){
  }
  return <>
   <button type="button" className="sg-trigger" data-segnala="" aria-label="Segnalazioni utente" aria-haspopup="dialog"
-    title="Invia o consulta le segnalazioni" hidden={!!inizio}
+    data-tooltip="Invia o consulta le segnalazioni" hidden={!!inizio}
     onPointerDown={e=>e.preventDefault()} onClick={()=>{salvaOrigine({ctx:contesto(props),mandante:props.mandante});setInizio('nuova')}}>
    <MessageSquarePlus size={23} aria-hidden="true"/>
   </button>
@@ -146,7 +146,7 @@ function Modulo({request,ctx,attivo,busy,attendi,ticket,annulla,completa,modific
       <label className="ap-label">Titolo<input required maxLength={150} value={titolo} placeholder="Riassumi la segnalazione" onChange={e=>setTitolo(e.target.value)}/></label>
       <label className="ap-label">Descrizione<textarea required maxLength={5000} rows={4} value={descrizione} placeholder="Che cosa è successo? Che cosa ti aspettavi?" onChange={e=>setDescrizione(e.target.value)}/></label>
       <div className="sg-shot">
-       {immagine&&<a href={immagine} download="schermata" title="Scarica anteprima"><img src={immagine} alt="Anteprima dello screenshot"/></a>}
+       {immagine&&<a href={immagine} download="schermata" data-tooltip="Scarica anteprima"><img src={immagine} alt="Anteprima dello screenshot"/></a>}
        <div><strong>Screenshot facoltativo</strong>
         <p role="status">{fotoBusy?'Preparazione immagine…':fotoInfo||(immagine?'Controlla i dati visibili prima di inviare.':'Nessuna immagine allegata.')}</p>
         <div className="sg-links">
@@ -311,5 +311,5 @@ function Allegato({request,path}:{request:Request;path:string}){
   try{const r=await request<{immagine:string}>(path);mostra(r.immagine)}catch(e){fail(errore(e))}finally{attendi(false)}
  }
  return <div><button className="ap-secondary" disabled={busy} onClick={()=>void apri()}>{foto?'Nascondi screenshot':'Mostra screenshot'}</button>
-  {error&&<p role="alert">{error}</p>}{foto&&<a href={foto} download="schermata"><img className="sg-large" src={foto} alt="Screenshot della segnalazione"/></a>}</div>
+  {error&&<p role="alert">{error}</p>}{foto&&<a href={foto} download="schermata" data-tooltip="Scarica lo screenshot"><img className="sg-large" src={foto} alt="Screenshot della segnalazione"/></a>}</div>
 }

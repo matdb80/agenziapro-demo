@@ -36,13 +36,13 @@ export default function Preferiti({request}:Props){
  return <section className="ap-panel ap-preferiti" aria-label="I miei link preferiti">
   <div className="ap-panel-head">
    <h2><Star size={18}/> I miei link preferiti</h2>
-   <button className="ap-text-btn" disabled={busy||!links} onClick={()=>apri()}><Plus size={16}/> Aggiungi link</button>
+   <button className="ap-text-btn" disabled={busy||!links} data-tooltip="Aggiungi un sito ai preferiti" onClick={()=>apri()}><Plus size={16}/> Aggiungi link</button>
   </div>
   {!edit&&error&&<p className="ap-error" role="alert">{error}</p>}
   {links?.length?<ul>{links.map(l=><li key={l.id}>
-   <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}><ExternalLink size={15}/><span>{l.nome}</span></a>
-   <button aria-label={'Modifica '+l.nome} title="Modifica" disabled={busy} onClick={()=>apri(l)}><Pencil size={15}/></button>
-   <button aria-label={'Elimina '+l.nome} title="Elimina" disabled={busy} onClick={()=>void salva(l,true)}><Trash2 size={15}/></button>
+   <a href={l.url} target="_blank" rel="noopener noreferrer" data-tooltip={'Apri in una nuova scheda · '+(l.url.length>150?l.url.slice(0,147)+'…':l.url)}><ExternalLink size={15}/><span>{l.nome}</span></a>
+   <button aria-label={'Modifica '+l.nome} data-tooltip="Modifica nome o indirizzo del preferito" disabled={busy} onClick={()=>apri(l)}><Pencil size={15}/></button>
+   <button aria-label={'Elimina '+l.nome} data-tooltip="Rimuovi dai preferiti" disabled={busy} onClick={()=>void salva(l,true)}><Trash2 size={15}/></button>
   </li>)}</ul>:null}
   <Dialog open={!!edit} onOpenChange={v=>{if(!v&&!busy){setEdit(undefined);setError('')}}}>
    {edit&&<DialogContent className="ap-dialog">

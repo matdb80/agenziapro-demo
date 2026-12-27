@@ -13,3 +13,10 @@ export type AnteprimaPromemoria={
  mandante:string;cliente:string;riferimenti:string[];versione:string;modalita:'reale'|'simulata'
  destinatari:{id:string;nome:string;personale:boolean}[]
 }
+export type VocePromemoria={
+ id:string;istante:string;stato:'simulata'|'in_corso'|'accettata'|'incerto'|'errore'
+ revisione:number;completato_il:string|null;mandante:string;mio:boolean;autore:boolean
+ dettagli:{mittente:string;destinatario:string;cliente:string;riferimenti:string[];note:string}|null
+ precedente:string|null
+}
+export type ElencoPromemoria={tutti:number;aperti:number;dati:VocePromemoria[]}

@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql','db/migrations/029_area_promemoria.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -311,7 +311,7 @@ try{
   const sim=await check<{stato:string}>('simulazione con nome libero',call(art,'POST','editor',dati),201)
   assert.equal(sim.stato,'simulata')
   await check('nessun doppio invio',call(art,'POST','editor',dati),409)
-  assert.equal((await withIdentity('limited',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,0)
+  assert.equal((await withIdentity('limited',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,1)
   const messages:{to:string;text:string;subject:string}[]=[]
   const reale=createApi(withIdentity,async()=> 'editor',{agency:a,mandante:ma,from:'test@example.org',async send(_,msg){
    messages.push(msg)
@@ -326,6 +326,36 @@ try{
   assert.equal((await check<{stato:string}>('esito incerto',run(892),201)).stato,'incerto')
   assert.equal(messages.length,2)
   assert.deepEqual((await db.query<{stato:string}>('select stato from agenzia.promemoria order by id')).rows.map(r=>r.stato),['simulata','accettata','incerto'])
+  const inbox='/api/miei-promemoria'
+  type Elenco=import('./src/lib/promemoria').ElencoPromemoria
+  const elenco=(user:string,f='')=>check<Elenco>('elenco personale '+user+f,call(inbox+f,'GET',user),200)
+  await check('area riservata',call(inbox,'GET',''),401)
+  await check('nessun filtro per utente arbitrario',call(inbox+'?utente='+u),400)
+  assert.equal((await elenco('editor')).tutti,0)
+  assert.equal((await elenco('editor','?vista=inviati')).aperti,3)
+  assert.equal((await elenco('other')).tutti,0)
+  assert.equal((await elenco('limited','?mandante='+mb)).tutti,0)
+  assert.equal((await elenco('limited','?q=TEST-001')).tutti,2)
+  const voce=(await elenco('limited','?q=manuale')).dati[0]
+  assert.equal(voce.dettagli?.mittente,'Editor');assert.equal(voce.dettagli?.note,dati.note)
+  assert.equal(voce.dettagli?.destinatario,'Limited');assert.equal(voce.stato,'simulata')
+  const chiudi=(user:string,revisione=1,completato=true)=>call(inbox,'PUT',user,{id:voce.id,revisione,completato})
+  await check('mittente non chiude per il destinatario',chiudi('editor'),409)
+  await check('altra agenzia non chiude',chiudi('other'),409)
+  await check('destinatario completa',chiudi('limited'),200)
+  await check('controllo revisione promemoria',chiudi('limited'),409)
+  assert.equal((await elenco('limited')).aperti,2)
+  assert.equal((await elenco('editor','?vista=inviati&stato=completati')).dati[0].id,voce.id)
+  await check('destinatario riapre',chiudi('limited',2,false),200)
+  await db.query("DELETE FROM agenzia.abilitazioni WHERE utente_id=$1 AND mandante_id=$2 AND privilegio='articoli.leggi'",[limited,ma])
+  assert.equal((await elenco('limited')).tutti,2)
+  await check('revoca impedisce la chiusura',chiudi('limited',3),409)
+  await db.query("INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,'articoli.leggi')",[a,limited,ma])
+  await check('promemoria a se stessi',call(art,'POST','editor',{...dati,destinatario:u,id:id(893)}),201)
+  const self=(await elenco('editor')).dati[0]
+  assert.ok(self.mio&&self.autore)
+  assert.equal((await elenco('editor','?vista=inviati')).tutti,4)
+  assert.equal((await withIdentity('limited',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,3)
  }
  const pdf=pdfBozza(saved,'Mandante sintetico A')
  assert.equal(pdf.getNumberOfPages(),1);assert.ok(pdf.output().includes('BOZZA DI COLLAUDO'));ok('PDF usa snapshot persistito e watermark')

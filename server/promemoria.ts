@@ -81,10 +81,11 @@ export async function promemoriaApi<C>(req:Request,url:URL,identity:C,session:Wi
   const subject=['Promemoria',fonte.riferimenti[0],fonte.riferimenti.find(s=>s.startsWith('Riga ')),line(b.cliente)].filter(Boolean).join(' · ').slice(0,200)
   const text=['Promemoria da '+line(user.nome),'Mandante · '+mandante,'Cliente · '+b.cliente,'',...fonte.riferimenti,
    '','Cosa c’è da fare',b.note].join('\n')
+  const dettagli={mittente:line(user.nome),destinatario:line(dest.nome),cliente:b.cliente,riferimenti:fonte.riferimenti,note:b.note}
   const result=await db.query(`INSERT INTO agenzia.promemoria
-   (id,agenzia_id,mandante_id,utente_id,destinatario_id,origine,oggetto,testo,stato)
-   VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9) ON CONFLICT(id) DO NOTHING RETURNING id`,
-   [b.id,user.agenzia_id,m,user.utente_id,b.destinatario,JSON.stringify(origine),subject,text,channel?'in_corso':'simulata'])
+   (id,agenzia_id,mandante_id,utente_id,destinatario_id,origine,oggetto,testo,stato,dettagli)
+   VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb) ON CONFLICT(id) DO NOTHING RETURNING id`,
+   [b.id,user.agenzia_id,m,user.utente_id,b.destinatario,JSON.stringify(origine),subject,text,channel?'in_corso':'simulata',JSON.stringify(dettagli)])
   if(!result.rows.length)return fail('Promemoria già registrato. Nessun nuovo invio.',409)
   if(!channel)return json({stato:'simulata'},201)
   return {id:b.id,channel,message:{to:String(dest.email),subject,text,attachments:[]}}

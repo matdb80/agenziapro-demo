@@ -109,6 +109,37 @@ const scheda: SchedaStatistica = {
 const schedaPdf = pdfCliente(scheda,nome,persona.id)
 assert.throws(()=>pdfCliente(scheda,nome,'altra'))
 assert.throws(()=>pdfCliente({...scheda,mesi:[]},nome,persona.id))
+// Importi NUMERIC(20,4). I mesi arrotondati separatamente darebbero
+// 30,00 e 40,02 al posto di 30,01 e 40,01.
+const frazioni: SchedaStatistica = {
+  ...scheda, numero: 2, numero_prec: 2, ordinato: '30.0098', precedente: '40.0102',
+  dati: [{...persona, numero: 2, ordinato: '30.0098', precedente: 40.0102}],
+  mesi: [
+    {mese: 1, numero: 1, numero_prec: 1, ordinato: '10.0049', precedente: '15.0051'},
+    {mese: 3, numero: 1, numero_prec: 1, ordinato: '20.0049', precedente: '25.0051'},
+  ],
+  anni: [],
+}
+const decimali = pdfCliente(frazioni, nome, persona.id).output()
+assert.ok(decimali.includes('30,01') && decimali.includes('40,01'))
+for (const k of ['ordinato', 'precedente'] as const) {
+  const errato = k === 'ordinato' ? '10.0048' : '15.0050'
+  assert.throws(() => pdfCliente({...frazioni, mesi: [{...frazioni.mesi[0], [k]: errato}, frazioni.mesi[1]]},
+    nome, persona.id), /non coincidono/)
+  assert.throws(() => pdfCliente({...frazioni, dati: [{...frazioni.dati[0], [k]: k === 'ordinato' ? '30.0099' : '40.0103'}]},
+    nome, persona.id), /non coincidono/)
+}
+for (const errato of ['10.00491', '', 'NaN', 'Infinity', '10,0049']) {
+  assert.throws(() => pdfCliente({...frazioni, mesi: [{...frazioni.mesi[0], ordinato: errato}, frazioni.mesi[1]]},
+    nome, persona.id), /non valido/)
+}
+const senzaOrdini: SchedaStatistica = {...frazioni, numero: 0, numero_prec: 0, ordinato: null, precedente: null,
+  dati: [{...persona, numero: null, ordinato: null, precedente: null, medio: null, ultimo: null, prezzi: []}], mesi: []}
+assert.ok(pdfCliente(senzaOrdini, nome, persona.id).output().includes('0 ordini'))
+const soloPrima = {...frazioni, numero: 0, ordinato: null, dati: [{...frazioni.dati[0], numero: 0, ordinato: null}],
+  mesi: frazioni.mesi.map(m => ({...m, numero: 0, ordinato: null}))}
+assert.ok(pdfCliente(soloPrima, nome, persona.id).output().includes('Fermo'))
+assert.throws(() => pdfCliente({...soloPrima, ordinato: '0.0000'}, nome, persona.id), /non coincidono/)
 const voci: [string,string,number,number,number][] = [
   ['Falegnameria del Borgo','TV',32160,33820,19],['Metalprofilo Est','VI',28540,26330,17],
   ['Finestre delle Alpi','TN',18950,12350,14],['Infissi di Collina','PD',14190,15480,10],
@@ -121,6 +152,15 @@ const elenco = [persona,...voci.map(([ragione_sociale,provincia,ordinato,precede
   incomplete:i===2,prezzi:numero&&i!==2?[{um:'pz',prezzo:ordinato/(1200-i*130)}]:[],
 }))]
 const filtri={gruppo:'tutti',ordine:'ordinato',termine:''}
+const listaFrazioni = {...frazioni, totale: 3, dati: [
+  {...persona, id: 'a', ordinato: '10.0049', precedente: 15.0051},
+  {...persona, id: 'b', ordinato: '20.0049', precedente: '25.0051'},
+  {...senzaOrdini.dati[0], id: 'c'},
+]}
+const sommaElenco = pdfElenco(listaFrazioni, nome, filtri).output()
+assert.ok(sommaElenco.includes('30,01') && sommaElenco.includes('40,01'))
+assert.ok(!sommaElenco.includes('30,00') && !sommaElenco.includes('40,02'))
+console.log('PDF statistiche: quattro decimali, confronto dei periodi, somme filtrate e anomalie verificati')
 const rapporto={...scheda,totale:elenco.length,dati:elenco}
 const elencoPdf=pdfElenco(rapporto,nome,filtri)
 assert.throws(()=>pdfElenco({...rapporto,totale:12},nome,filtri))

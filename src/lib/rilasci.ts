@@ -10,7 +10,15 @@ export type Rilascio = {
 // le revisioni effettivamente pubblicate sul collaudo connesso, in ordine inverso.
 export const rilasci: Rilascio[] = [
   {
-    numero: 34, data: '2026-12-27', codice: '',
+    numero: 35, data: '2026-12-27', codice: '',
+    titolo: 'Arrotondamenti nei PDF delle statistiche clienti',
+    note: [
+      'In Statistiche clienti, PDF cliente ora confronta i mesi con i totali del periodo a quattro decimali. Le differenze dovute alla sola stampa in centesimi non bloccano più il download.',
+      'PDF elenco somma gli importi dei clienti selezionati prima di arrotondare il totale. Entrambi i PDF mantengono gli importi originali degli ordini.',
+    ],
+  },
+  {
+    numero: 34, data: '2026-12-27', codice: '9ac28e2',
     titolo: 'Consegne indicative e promemoria',
     note: [
       'In Order entry puoi inserire una data indicativa di consegna. È facoltativa e lascia intatte le indicazioni di consegna in testo libero.',

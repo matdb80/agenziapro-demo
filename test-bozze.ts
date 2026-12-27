@@ -178,7 +178,7 @@ try{
  ('AA','2023-12-31','fattura',200,true),('BB','2024-02-20','fattura',150,true),
  ('CC','2024-02-29','nota_credito',10,true),('DD','2024-02-01','nota_credito',-5,true),
  ('EE','2024-02-01','da_classificare',40,true),('FF','2024-01-01','fattura',45,false)) z(n,d,t,x,ok)`,[a,ma,id(41)])
- type Stat={totale:number;numero:number;precedente:string;ordinato:string;prima_al:string;anni:{anno:number;intero:boolean;ordinato:string;medio:string;pezzi:string|null;unitario:string;altre_um:boolean}[];dati:{prezzi:{um:string;prezzo:number}[];medio:number}[]}
+ type Stat={totale:number;numero:number;precedente:string;ordinato:string;prima_al:string;anni:{anno:number;intero:boolean;ordinato:string;medio:string;pezzi:string|null;unitario:string;altre_um:boolean}[];dati:{prezzi:{um:string;prezzo:number}[];medio:number;ordinato:string|null;precedente:string|null}[]}
  const stats=await check<Stat>('pari periodo bisestile, note di credito, esclusioni e prezzo per UM',call(stat+'&al=2024-02-29'),200)
  assert.equal(stats.prima_al,'2023-02-28');assert.equal(stats.numero,1);assert.equal(+stats.ordinato,140);assert.equal(+stats.precedente,100)
  assert.ok(!JSON.stringify(stats).includes('fatturato'))
@@ -195,6 +195,17 @@ try{
  assert.equal(clientePdf.mesi.length,1);assert.equal(clientePdf.mesi[0].mese,2)
  assert.equal(+clientePdf.mesi[0].ordinato,140);assert.equal(+clientePdf.mesi[0].precedente,100)
  assert.equal(+clientePdf.anni[0].ordinato,140)
+ await db.query(`INSERT INTO agenzia.ordini(agenzia_id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile)
+ SELECT $1,$2,$3,n,d::date,'inoltrato','CHF',x FROM (VALUES
+ ('A1','2024-01-15',10.0049),('A2','2024-02-02',20.0049),('A3','2023-02-03',50.0001)) t(n,d,x)`,[a,ma,id(41)])
+ const importi=await check<Stat&{mesi:{ordinato:string;precedente:string|null}[]}>('Scheda ed elenco conservano quattro decimali',call(personale+'&valuta=CHF'),200)
+ assert.equal(importi.ordinato,'30.0098')
+ assert.equal(importi.dati[0].ordinato,importi.ordinato)
+ assert.equal(importi.dati[0].precedente,'50.0001')
+ assert.deepEqual(importi.mesi.map(m=>[m.ordinato,m.precedente]),[['10.0049',null],['20.0049','50.0001']])
+ const elencoCHF=await check<Stat>('Importi esatti anche nelle righe di elenco',call(stat+'&al=2024-02-29&valuta=CHF'),200)
+ assert.equal(elencoCHF.dati[0].ordinato,importi.ordinato)
+ assert.equal(elencoCHF.dati[0].precedente,importi.precedente)
  await check('Scheda di altra mandante non esposta',call(stat+'&cliente='+id(42)),404)
  await db.query("INSERT INTO agenzia.clienti_mandanti(id,agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES($1,$2,$3,$4,'PROVA-SCHEDA','Cliente senza ordini')",[id(43),a,ma,id(31)])
  const senzaDati=await check<Stat>('I totali della mandante restano fuori dalla scheda di un altro cliente',call(stat+'&al=2024-02-29&cliente='+id(43)),200)

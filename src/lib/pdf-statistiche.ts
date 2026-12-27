@@ -2,7 +2,36 @@ import { dateIt } from './order-entry'
 import { denaro, inchiostro, ModuloAgenda, numeroIt, rosa, rubino, secondario, type Valore } from './pdf-agenda'
 import type { Cliente, Report, SchedaStatistica } from './statistiche'
 
-function variazione(oggi: Valore, prima: Valore, ordini: number | null) {
+// Gli imponibili di ordine sono NUMERIC(20,4). Evitiamo conversioni in virgola
+// mobile e manteniamo la distinzione di SUM tra dati assenti e un totale nullo.
+function decimillesimi(v: Valore): bigint | null {
+  if (v === null) return null
+  const parti = /^(-?\d+)(?:\.(\d{1,4}))?$/.exec(String(v))
+  if (!parti) throw Error('Importo non valido nelle statistiche. Aggiorna i dati e riprova.')
+  return BigInt(parti[1] + (parti[2] ?? '').padEnd(4, '0'))
+}
+
+function sommaImporti(valori: Valore[]) {
+  let somma: bigint | null = null
+  for (const valore of valori) {
+    const n = decimillesimi(valore)
+    if (n !== null) somma = (somma ?? 0n) + n
+  }
+  return somma
+}
+
+// Arrotondamento commerciale solo per la stampa. I bigint sono già in decimillesimi.
+function ordinatoIt(v: Valore | bigint, valuta?: string) {
+  const n = typeof v === 'bigint' ? v : decimillesimi(v)
+  if (n === null) return '—'
+  const centesimi = ((n < 0n ? -n : n) + 50n) / 100n
+  const parteIntera = (centesimi / 100n).toLocaleString('it-IT', { useGrouping: true })
+  const decimali = String(centesimi % 100n).padStart(2, '0')
+  const suffisso = valuta ? ' ' + (valuta === 'EUR' ? '€' : valuta) : ''
+  return (n < 0n && centesimi > 0n ? '-' : '') + parteIntera + ',' + decimali + suffisso
+}
+
+function variazione(oggi: Valore | bigint, prima: Valore | bigint, ordini: number | null) {
   if (!ordini && Number(prima) > 0) return 'Fermo'
   if (oggi == null || Number(prima) <= 0) return '—'
   const delta = Number(oggi) / Number(prima) - 1
@@ -27,7 +56,7 @@ function quadro(doc: ModuloAgenda, voci: [string, string, string][]) {
 
 const conta = (n: number) => numeroIt(n) + (n === 1 ? ' ordine' : ' ordini')
 const periodo = (r: Report) => dateIt(r.dal) + ' - ' + dateIt(r.al)
-const avvertenza = 'Ordinato netto, IVA e bozze escluse. Lo storico caricato può essere incompleto. Il trattino indica un dato assente o non confrontabile.'
+const avvertenza = 'Ordinato netto, IVA e bozze escluse. I totali sono calcolati prima di arrotondare i singoli importi ai centesimi. Lo storico caricato può essere incompleto. Il trattino indica un dato assente o non confrontabile.'
 
 function mesi(doc: ModuloAgenda, d: SchedaStatistica) {
   const etichette = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre']
@@ -53,8 +82,8 @@ function mesi(doc: ModuloAgenda, d: SchedaStatistica) {
     }
     barra(m?.ordinato ?? null, doc.y + 0.8, rubino)
     barra(m?.precedente ?? null, doc.y + 2.85, prima)
-    doc.testo(numeroIt(m?.ordinato ?? null, 2), 156, doc.y + 3.7, 8.5, true, rubino, true, 35)
-    doc.testo(numeroIt(m?.precedente ?? null, 2), 192, doc.y + 3.7, 8.5, false, secondario, true, 34)
+    doc.testo(ordinatoIt(m?.ordinato ?? null), 156, doc.y + 3.7, 8.5, true, rubino, true, 35)
+    doc.testo(ordinatoIt(m?.precedente ?? null), 192, doc.y + 3.7, 8.5, false, secondario, true, 34)
     doc.y += 5.3
   })
   doc.y += 5
@@ -66,9 +95,9 @@ export function pdfCliente(r: SchedaStatistica, mandante: string, id: string) {
     throw Error('Scheda cliente non disponibile. Aggiorna i dati e riprova.')
   // Evita un documento incoerente se lo storico è cambiato tra due letture.
   for (const k of ['ordinato', 'precedente'] as const) {
-    const somma = r.mesi.reduce((tot, m) => tot + Math.round(Number(m[k]) * 100), 0)
-    if (somma !== Math.round(Number(r[k]) * 100) || Number(c[k]) !== Number(r[k]))
-      throw Error('Importi aggiornati durante il calcolo. Riprova.')
+    const totale = decimillesimi(r[k])
+    if (sommaImporti(r.mesi.map(m => m[k])) !== totale || decimillesimi(c[k]) !== totale)
+      throw Error('Gli importi mensili e i totali del cliente non coincidono. Aggiorna le statistiche e riprova.')
   }
   const doc = new ModuloAgenda({
     titolo: 'STATISTICHE CLIENTE', sezione: 'AGENDA   /   ANALISI COMMERCIALE',
@@ -79,8 +108,8 @@ export function pdfCliente(r: SchedaStatistica, mandante: string, id: string) {
   doc.coppia(['Cliente' + (c.provincia ? '  /  ' + c.provincia : ''), c.ragione_sociale], ['Mandante', mandante], true)
   doc.y += 2
   quadro(doc, [
-    ['Ordinato ' + anno, denaro(r.ordinato, r.valuta), conta(r.numero)],
-    ['Pari periodo ' + prec, denaro(r.precedente, r.valuta), conta(r.numero_prec)],
+    ['Ordinato ' + anno, ordinatoIt(r.ordinato, r.valuta), conta(r.numero)],
+    ['Pari periodo ' + prec, ordinatoIt(r.precedente, r.valuta), conta(r.numero_prec)],
     ['Variazione', variazione(r.ordinato, r.precedente, r.numero), 'Rispetto al ' + dateIt(r.prima_al)],
     ['Ordine medio', denaro(c.medio, r.valuta), 'Ultimo ' + (c.ultimo ? dateIt(c.ultimo) : '—')],
   ])
@@ -93,8 +122,8 @@ export function pdfCliente(r: SchedaStatistica, mandante: string, id: string) {
     {nome:'Ordini', mm:16, destra:true}, {nome:'Ordine medio', mm:27, destra:true},
     {nome:'Pezzi', mm:26, destra:true}, {nome:'Netto / pz', mm:24, destra:true},
     {nome:'Anno intero', mm:35, destra:true},
-  ], anni.map(a => [dateIt(a.al), numeroIt(a.ordinato, 2), numeroIt(a.numero), numeroIt(a.medio, 2),
-    numeroIt(a.pezzi, 0, 6), numeroIt(a.unitario, 3), numeroIt(r.anni.find(v => v.intero && v.anno === a.anno)?.ordinato ?? null, 2),
+  ], anni.map(a => [dateIt(a.al), ordinatoIt(a.ordinato), numeroIt(a.numero), numeroIt(a.medio, 2),
+    numeroIt(a.pezzi, 0, 6), numeroIt(a.unitario, 3), ordinatoIt(r.anni.find(v => v.intero && v.anno === a.anno)?.ordinato ?? null),
   ]), 8)
   doc.paragrafo('Netto medio di riga nel periodo (' + r.valuta + ')   ·   ' + prezzi(c).join('     /     '), rubino, 9.5)
   doc.paragrafo(avvertenza + ' Prezzi medi di riga prima dello sconto di testata, separati per unità di misura. La colonna Anno intero riguarda i soli anni precedenti.')
@@ -117,9 +146,8 @@ export function pdfElenco(r: Report, mandante: string, filtri: { gruppo: string;
     riferimento: r.totale + (r.totale === 1 ? ' cliente' : ' clienti'), data: periodo(r), orizzontale: true,
     piede: 'Agenda  ·  Uso interno  ·  ' + mandante + '  ·  ' + periodo(r) + '  ·  ' + r.valuta,
   })
-  const totale = (k: 'ordinato' | 'precedente') => r.dati.some(c => c[k] != null) ?
-    r.dati.reduce((s, c) => s + Math.round(Number(c[k]) * 100), 0) / 100 : null
-  const curr = totale('ordinato'), prec = totale('precedente')
+  const curr = sommaImporti(r.dati.map(c => c.ordinato))
+  const prec = sommaImporti(r.dati.map(c => c.precedente))
   const n = r.dati.reduce((tot, c) => tot + (c.numero ?? 0), 0)
   const attivi = r.dati.filter(c => c.numero).length
   const a = r.al.slice(0, 4), b = r.prima_al.slice(0, 4)
@@ -127,8 +155,8 @@ export function pdfElenco(r: Report, mandante: string, filtri: { gruppo: string;
     '   /   In ordine per ' + ordinamenti[filtri.ordine], inchiostro, 10)
   doc.y += 2
   quadro(doc, [
-    ['Ordinato ' + a, denaro(curr, r.valuta), conta(n)],
-    ['Pari periodo ' + b, denaro(prec, r.valuta), 'Fino al ' + dateIt(r.prima_al)],
+    ['Ordinato ' + a, ordinatoIt(curr, r.valuta), conta(n)],
+    ['Pari periodo ' + b, ordinatoIt(prec, r.valuta), 'Fino al ' + dateIt(r.prima_al)],
     ['Variazione', variazione(curr, prec, n), 'Sul pari periodo'],
     ['Clienti con ordini', numeroIt(attivi) + ' su ' + numeroIt(r.totale), 'Nella selezione'],
   ])
@@ -140,7 +168,7 @@ export function pdfElenco(r: Report, mandante: string, filtri: { gruppo: string;
     { nome:'Var. %', mm:19, destra:true }, { nome:'Ordine medio', mm:30, destra:true },
     { nome:'Netto medio di riga', mm:45, destra:true }, { nome:'Ultimo ordine', mm:31, destra:true },
   ], r.dati.map(c => [[c.ragione_sociale, [c.codice_cliente, c.provincia].filter(Boolean).join('  ·  ')], numeroIt(c.numero ?? 0),
-    numeroIt(c.ordinato, 2), numeroIt(c.precedente, 2), variazione(c.ordinato, c.precedente, c.numero),
+    ordinatoIt(c.ordinato), ordinatoIt(c.precedente), variazione(c.ordinato, c.precedente, c.numero),
     numeroIt(c.medio, 2), prezzi(c), c.ultimo ? dateIt(c.ultimo) : '—']), 9)
   return doc.fineDocumento()
 }

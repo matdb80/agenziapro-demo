@@ -5,8 +5,8 @@ export type Totali={
  attesa:number;valore_attesa:Importo;archivio:number;attivi:number;ultimo:string|null;anni:Anno[]
 }
 export type Cliente={
- id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:number|null
- precedente:number|null;ultimo:string|null;medio:number|null;incomplete:boolean;prezzi:{um:string;prezzo:number}[]
+ id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:Importo
+ precedente:Importo;ultimo:string|null;medio:number|null;incomplete:boolean;prezzi:{um:string;prezzo:number}[]
 }
 export type Report=Totali&{logo?:string|null;bozze?:number;totale:number;dati:Cliente[]}
 export type Importo=number|string|null

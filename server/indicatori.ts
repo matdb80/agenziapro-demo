@@ -130,8 +130,10 @@ export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSe
   JOIN agenzia.righe_ordine r ON r.ordine_id=o.id AND r.agenzia_id=$1 AND r.mandante_id=$2
   WHERE NOT EXISTS(SELECT FROM mancanti m WHERE m.cliente=o.cliente) GROUP BY o.cliente,r.um
  )
+ -- Anche nel JSON preserviamo i decimali originali come nelle somme di periodo e mese.
  SELECT (SELECT count(*)::int FROM elenco) totale,coalesce(jsonb_agg(to_jsonb(p)||
-  jsonb_build_object('incomplete',EXISTS(SELECT FROM mancanti m WHERE m.cliente=p.id),'prezzi',coalesce((SELECT jsonb_agg(jsonb_build_object('um',um,'prezzo',prezzo) ORDER BY um)
+  jsonb_build_object('ordinato',p.ordinato::text,'precedente',p.precedente::text,
+   'incomplete',EXISTS(SELECT FROM mancanti m WHERE m.cliente=p.id),'prezzi',coalesce((SELECT jsonb_agg(jsonb_build_object('um',um,'prezzo',prezzo) ORDER BY um)
    FROM prezzi WHERE cliente=p.id),'[]'::jsonb)) ORDER BY pos),'[]'::jsonb) dati FROM pagina p`,[...values,q,gruppo,limit,offset])
  if(!cliente)return json({...risultato,...dettagli.rows[0]})
  if(dettagli.rows[0]?.totale!==1)return json({error:'Cliente non disponibile.'},404)

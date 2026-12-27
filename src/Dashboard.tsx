@@ -1,3 +1,4 @@
+import Preferiti from './Preferiti'
 import Anagrafiche from './Anagrafiche'
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
 import {useState} from 'react'
@@ -154,6 +155,7 @@ export default function Dashboard(props:Props){
     {!statistiche&&mandante.bozze&&<button className="ap-primary" onClick={()=>onNavigate('bozze',true)}><Plus size={18}/> Nuovo ordine</button>}
    </div>
   </header>
+  {!statistiche&&<Preferiti request={request}/>}
   {d?<Quadro d={d}/>:error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Calcolo indicatori…</p>}
   {statistiche?<><form className="ap-stat-filtri" onSubmit={e=>{e.preventDefault();filtra(q.trim());pagina(0)}}>
     <label className="ap-label">Cliente<input type="search" value={q} maxLength={100} placeholder="Codice o ragione sociale" onChange={e=>{cerca(e.target.value);if(!e.target.value){filtra('');pagina(0)}}}/></label>

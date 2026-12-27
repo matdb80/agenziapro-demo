@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -54,6 +54,29 @@ try{
  }
  await db.query("UPDATE agenzia.condizioni_riga SET tipo='promo_pct',valore=15 WHERE id=$1",[id(91)])
  await check('totale arrotondato a zero',calc({...data('0.001',id(82)),righe:[{...data('0.001',id(82)).righe[0],sconto_manuale:'99'}]}),400)
+ const pref='/api/preferiti'
+ const link={nome:'',url:'esempio.it/catalogo'}
+ type Segnalibro={nome:string;url:string;id:string;revisione:number}
+ await check('preferiti con sessione obbligatoria',call(pref,'GET',''),401)
+ for(const url of ['javascript:alert(1)','data:text/html,test','file:///test','https://nome:password@example.org','//example.org']){
+  await check('indirizzo non valido escluso',call(pref,'POST','editor',{...link,url}),400)
+ }
+ const creato=await check<Segnalibro>('link senza nome',call(pref,'POST','editor',link),201)
+ assert.equal(creato.nome,'esempio.it');assert.equal(creato.url,'https://esempio.it/catalogo')
+ await check('duplicato ignorato',call(pref,'POST','editor',{...link,url:creato.url}),409)
+ await check('nessuna suddivisione per ditta',call(pref,'POST','editor',{...link,mandante:ma}),400)
+ const elencoLink=async (user:string,query='')=>(await check<{dati:Segnalibro[]}>('elenco personale',call(pref+query,'GET',user),200)).dati
+ assert.deepEqual(await elencoLink('reader'),[]);assert.deepEqual(await elencoLink('other'),[])
+ assert.deepEqual(await elencoLink('editor','?mandante='+mb),[creato])
+ const elimina={id:creato.id,revisione:1,elimina:true}
+ await check('rimozione altrui esclusa',call(pref,'PUT','reader',elimina),409)
+ await check('modifica altrui esclusa',call(pref,'PUT','other',creato),409)
+ await check('stesso link per altro utente',call(pref,'POST','reader',link),201)
+ const modificatoLink=await check<Segnalibro>('rinomina preferito',call(pref,'PUT','editor',{...creato,nome:'Catalogo'}),200)
+ assert.equal(modificatoLink.revisione,2);assert.equal(modificatoLink.nome,'Catalogo')
+ await check('rimozione obsoleta respinta',call(pref,'PUT','editor',elimina),409)
+ await check('rimozione personale',call(pref,'PUT','editor',{...elimina,revisione:2}),200)
+ assert.deepEqual(await elencoLink('editor'),[]);assert.equal((await elencoLink('reader')).length,1)
  const hist='/api/storico-articolo?mandante='+ma+'&cliente='+id(41)+'&articolo='+id(81)
  const storico=await check<{dati:{numero:string;netto_unitario:string}[]}>('storico cliente-articolo con codice snapshot',call(hist),200)
  assert.equal(storico.dati.length,1);assert.equal(storico.dati[0].numero,'TEST-001');assert.equal(Number(storico.dati[0].netto_unitario),60)

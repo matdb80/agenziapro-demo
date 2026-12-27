@@ -1,3 +1,4 @@
+import {preferiti} from './preferiti'
 import {consultaCondizioni,indicatori} from './indicatori'
 import {movimentiArticolo} from './movimenti-articolo'
 import {campagneApi} from './campagne'
@@ -43,6 +44,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
+    const link=!!authenticate&&url.pathname==='/api/preferiti'
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
     const aree = [...(authenticate?['/api/condizioni-cliente','/api/panoramica','/api/statistiche-clienti','/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
@@ -56,8 +58,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = (link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -70,6 +72,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
         const user = identity.rows[0]
         if (!user) return json({ error: 'Sessione non valida' }, 401)
+        if(link)return preferiti(db,request,user)
         if(segnalazioni)return segnalazioniApi(db,request,url,user)
         if (url.pathname === '/api/me') return json(user)
         if (url.pathname === '/api/mandanti'||ditta) {
@@ -374,6 +377,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
+      if(code==='23505'&&link)return json({error:'Questo indirizzo è già nei tuoi preferiti.'},409)
       if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)
       if(code==='P0022')return json({error:'Serve un listino valido per l’anno corrente per verificare le fasce.'},400)
       if(code==='P0023')return json({error:'Il netto deve essere positivo e inferiore al prezzo disponibile in tutta la fascia. Controlla sconti, promozioni e soglie precedenti.'},400)

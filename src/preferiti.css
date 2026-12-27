@@ -1,0 +1,12 @@
+.ap-preferiti h2,.ap-preferiti li,.ap-preferiti a,.ap-preferiti li button{display:flex;align-items:center}
+.ap-preferiti h2{font-size:16px;font-weight:700;gap:8px}
+.ap-preferiti h2 svg{color:#986210;fill:#ffedb5}
+.ap-preferiti ul{list-style:none;padding:0 16px 14px;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:8px;max-height:230px;overflow:auto}
+.ap-preferiti li{min-width:0;background:#f4f8fa;border:1px solid #dce5eb;border-radius:8px}
+.ap-preferiti a{min-width:0;flex:1;gap:8px;font-size:14px;font-weight:650;padding:10px;color:#124966}
+.ap-preferiti a:hover{text-decoration:underline}
+.ap-preferiti a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-preferiti svg{flex-shrink:0}
+.ap-preferiti li button{justify-content:center;min-height:40px;width:38px;color:#526b7a;border-radius:6px}
+.ap-preferiti li button:hover{background:#e2eef4;color:#124966}
+.ap-preferiti li button:last-child:hover{color:#942b26;background:#fff0eb}

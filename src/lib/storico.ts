@@ -53,3 +53,15 @@ export function variazione(attuale:{netto:number;um:string}|undefined,
     style:'percent',signDisplay:'exceptZero',minimumFractionDigits:2,maximumFractionDigits:2
   })
 }
+
+// Se l'archivio conserva solo listino e netto, evidenzia la differenza.
+// Non ricostruire una sequenza commerciale assente dal documento originale.
+export function scontoRigaStorica(r:{
+ sconti_sequenza:(string|number)[];listino_unitario:string|number;netto_unitario:string|number
+}){
+ if(r.sconti_sequenza.length)return scontiStorici(r.sconti_sequenza)
+ const listino=Number(r.listino_unitario),netto=Number(r.netto_unitario)
+ if(listino>0&&netto>=0&&netto<listino)
+  return ((listino-netto)*100/listino).toLocaleString('it-IT',{maximumFractionDigits:3})+'% (calcolato)'
+ return '—'
+}

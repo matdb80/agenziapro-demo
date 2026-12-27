@@ -1,4 +1,6 @@
 import {useUscita} from './lib/uscita'
+import {ArticleCard} from './components/ArticleCard'
+import {ArticlePrices} from './components/CommercialLookup'
 import {MapPinned} from 'lucide-react'
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
 import {z} from 'zod'
@@ -11,12 +13,14 @@ import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiClien
 type Summary = {id:string;codice_cliente:string;ragione_sociale:string;citta:string;attivo:boolean}
 type Articolo = {id:string;codice:string;descrizione:string;famiglia:string|null}
 type Props = {
-  mandante:string; tipo:'clienti'|'articoli'; scrivi:boolean
+  mandante:string; commerciale?:boolean; tipo:'clienti'|'articoli'; scrivi:boolean
   request:<T>(path:string,init?:RequestInit)=>Promise<T>; bloccaNavigazione:(locked:boolean)=>void
 }
 const btn='rounded bg-slate-700 px-4 py-2 text-white disabled:opacity-40'
 const secondary='rounded border border-slate-300 px-3 py-2 disabled:opacity-40'
-export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazione}:Props){
+export default function Anagrafiche({mandante,commerciale,tipo,scrivi,request,bloccaNavigazione}:Props){
+  const [articolo,scheda]=useState<Articolo>()
+  const riga=useRef<HTMLTableRowElement>(null)
   const searchRef=useRef<HTMLInputElement>(null)
   const sequence=useRef(0)
   const [query,setQuery]=useState('')
@@ -127,7 +131,7 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
         {tipo==='clienti'&&<button type="button" className={secondary} disabled={busy} onClick={()=>setGestione(true)}>Modalità di pagamento</button>}</>
   return <section data-seg-cliente={editing?.dati.codice_cliente} className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
-    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca anche con una parte del codice, della descrizione o della famiglia.'}</p>
+    <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca per codice, descrizione o famiglia. Seleziona un articolo per aprirne la scheda.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
     {gestione&&<Pagamenti mandante={mandante} scrivi={scrivi} request={request} elenco={modalita} aggiorna={setModalita} chiudi={()=>setGestione(false)} scegli={editing&&scrivi?pagamento:undefined}/>}
@@ -219,7 +223,22 @@ export default function Anagrafiche({mandante,tipo,scrivi,request,bloccaNavigazi
         onKeyDown:(e:React.KeyboardEvent<HTMLTableRowElement>)=>{
           if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!busy&&!e.repeat)void open(r.id)}
         },
-      }:{className:'border-t'})}>{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td></>:<><td className="p-2">{r.codice}</td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
+      }:{
+        className:'border-t cursor-pointer hover:bg-sky-50 focus-visible:bg-sky-50',
+        tabIndex:busy?-1:0,'aria-label':'Apri scheda articolo '+r.codice,
+        onClick:(e:React.MouseEvent<HTMLTableRowElement>)=>{if(!busy){riga.current=e.currentTarget;scheda(r)}},
+        onKeyDown:(e:React.KeyboardEvent<HTMLTableRowElement>)=>{
+          if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!busy&&!e.repeat){riga.current=e.currentTarget;scheda(r)}}
+        },
+      })}>{'codice_cliente'in r?<><td className="p-2">{r.codice_cliente}</td><td className="p-2">{r.ragione_sociale}</td><td className="p-2">{r.citta||'—'}</td><td className="p-2">{r.attivo?'Attivo':'Chiuso'}</td></>:<><td className="p-2"><strong className="ap-code-link">{r.codice}</strong></td><td className="p-2">{r.descrizione}</td><td className="p-2">{r.famiglia||'—'}</td></>}</tr>)}</tbody></table></div>}
+      {articolo&&<Dialog open onOpenChange={v=>{if(!v)scheda(undefined)}}>
+       <DialogContent className="ap-dialog ap-dialog-wide" onCloseAutoFocus={e=>{e.preventDefault();riga.current?.focus()}}>
+        <DialogTitle>Scheda articolo · {articolo.codice}</DialogTitle>
+        <DialogDescription>{articolo.descrizione}</DialogDescription>
+        {commerciale?<ArticleCard request={request} q={'?mandante='+mandante} cliente="" articolo={articolo.id} chiudi={()=>scheda(undefined)}/>:
+          <ArticlePrices request={request} q={'?mandante='+mandante} cliente="" articolo={articolo.id} anno={new Date().getFullYear()}/>}
+       </DialogContent>
+      </Dialog>}
       {pager}{loaded&&<div className="ap-actions">{buttons}</div>}
     </>}
   </section>

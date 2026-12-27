@@ -1,4 +1,4 @@
-import {daArchivio,type RigaStorica,variazione} from './src/lib/storico'
+import {daArchivio,type RigaStorica,variazione,scontoRigaStorica} from './src/lib/storico'
 import {MAX_RIGHE_BOZZA} from './src/lib/bozze'
 import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
 import {valuta,applicata,prezzo} from './src/lib/fasce'
@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -108,6 +108,12 @@ try{
  const byQty=sortRows(quantities,{},'quantita')
  assert.deepEqual(byQty,[4,1,3,0,2,5].map(i=>quantities[i]))
  assert.equal(sortRows(byQty,{},'quantita'),byQty)
+ const dec=sortRows(quantities,{},'quantita','desc')
+ assert.deepEqual(dec,[0,1,3,4,2,5].map(i=>quantities[i]))
+ assert.equal(sortRows(dec,{},'quantita','desc'),dec)
+ assert.deepEqual(sortRows(rows,codes,'codice','desc').map(r=>r.quantita),['6','2','5','3','1','4'])
+ assert.deepEqual(sortRows(rows,fam,'famiglia','desc').map(r=>r.quantita),['2','5','3','6','1','4'])
+ ok('Verso decrescente stabile, gruppi e valori mancanti in coda')
  ok('Shift+F2: codici alfanumerici, quantità decimali, parità stabili e righe incomplete')
  const below=await check<CalcoloBozza>('sotto minima separata dal prezzo',calc(data('4')),200)
  assert.equal(below.righe[0].netto,90);assert.equal(below.imponibile,352.8);assert.equal(below.minime_rispettate,false)
@@ -401,6 +407,70 @@ try{
  assert.deepEqual((await check<Uniche>('ordine misto con articolo ripetuto e altre vendite fuori ambito',call(uniche(ord24.OGGI)),200)).articoli,[id(994)])
  for(const numero of ['BOZZA','VECCHIO','LIMITE']){
    assert.deepEqual((await check<Uniche>('nessuna vendita unica su '+numero,call(uniche(ord24[numero])),200)).articoli,[])
+ }
+ const logo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+ const modificaLogo=(rev:number,file:string|null,user='editor')=>call(ditte+'/'+m.id,'PUT',user,{dati:ripresa.dati,revisione:rev,logo:file})
+ const leggiLogo=()=>check<SchedaDitta>('scheda con logo',call(ditte+'/'+m.id+'?logo=1'),200)
+ await check('logo riservato ai gestori',modificaLogo(1,logo,'limited'),403)
+ await check('logo non immagine',modificaLogo(1,'data:image/png;base64,IA=='),400)
+ await check('logo troppo grande',modificaLogo(1,logo+'a'.repeat(410000)),400)
+ await check('carica logo',modificaLogo(1,logo),200)
+ assert.equal((await leggiLogo()).logo,logo)
+ await check('lettura logo riservata',call(ditte+'/'+m.id+'?logo=1','GET','limited'),404)
+ await check('conflitto versione logo',modificaLogo(1,null),409)
+ await check('modifica precedente senza cancellare logo',aggiornaDitta({...ripresa,revisione:2}),200)
+ assert.equal((await leggiLogo()).logo,logo)
+ assert.ok(!JSON.stringify(await listaDitte('editor')).includes(logo))
+ await check('rimozione logo',modificaLogo(3,null),200)
+ assert.equal((await leggiLogo()).logo,null)
+ const conLogo=await check<{id:string}>('nuova ditta con logo',call(ditte,'POST','editor',{dati:{...datiM,nome:'Logo prova',partita_iva:'05234567899'},logo,revisione:null}),201)
+ assert.equal((await check<SchedaDitta>('logo della nuova mandante',call(ditte+'/'+conLogo.id+'?logo=1'),200)).logo,logo)
+ assert.equal(scontoRigaStorica({sconti_sequenza:[20,10],listino_unitario:100,netto_unitario:72}),'20% + 10%')
+ assert.equal(scontoRigaStorica({sconti_sequenza:[],listino_unitario:100,netto_unitario:72}),'28% (calcolato)')
+ assert.equal(scontoRigaStorica({sconti_sequenza:[],listino_unitario:0,netto_unitario:0}),'—')
+ ok('sconti originali e differenza sul listino distinta')
+ const ordineBase='/api/ordini?mandante='+ma+'&q='
+ const fatture=await check<{dati:{collegati:{id:string}[]}[]}>('fatture con ordine consultabile',call('/api/fatture?mandante='+ma+'&q=&ordina=numero&verso=asc'),200)
+ assert.equal(fatture.dati[0].collegati[0].id,id(51))
+ for(const ordina of ['data','cliente','imponibile','stato','numero']){
+  const lista=await check<{dati:{data_ordine:string;imponibile:string}[]}>('ordinamento '+ordina,call(ordineBase+'&ordina='+ordina+'&verso=asc'),200)
+  if(ordina==='data')assert.ok(lista.dati.every((d,i)=>!i||d.data_ordine>=lista.dati[i-1].data_ordine))
+  if(ordina==='imponibile')assert.ok(lista.dati.every((d,i)=>!i||Number(d.imponibile)>=Number(lista.dati[i-1].imponibile)))
+ }
+ await check('criterio sconosciuto',call(ordineBase+'&ordina=constructor'),400)
+ await check('verso sconosciuto',call(ordineBase+'&verso=altro'),400)
+ const mov='/api/movimenti-articolo?mandante='+ma+'&articolo='+id(993)
+ type Tot={documenti:number;righe:number;clienti:number;da_verificare:number;conteggi:Record<string,number>;totali:{um:string;quantita:number;importo:number}[];dati:{numero:string;netto_unitario:number}[]}
+ await check('statistiche non pubbliche',call(mov,'GET',''),401)
+ await check('statistiche senza accesso catalogo',call(mov,'GET','reader'),403)
+ await check('statistiche di altra mandante',call(mov.replace(ma,mb)),403)
+ await check('articolo non della mandante',call(mov.replace(id(993),id(84))),404)
+ await check('periodo invertito',call(mov+'&dal=2026-03-01&al=2026-02-01'),400)
+ await check('periodo non valido',call(mov+'&dal=2026-02-30&al=2026-03-01'),400)
+ const riepilogo=await check<Tot>('statistiche 24 mesi prima della paginazione',call(mov+'&limit=1'),200)
+ assert.equal(riepilogo.documenti,3);assert.equal(riepilogo.clienti,2);assert.equal(riepilogo.dati.length,1)
+ assert.equal(riepilogo.da_verificare,1);assert.equal(riepilogo.totali[0].quantita,6);assert.equal(riepilogo.totali[0].importo,36)
+ assert.equal(riepilogo.conteggi.inseriti,2)
+ const filtrato=await check<Tot>('cliente scelto e periodo inclusivo',call(mov+'&dal='+prima24.al+'&al='+prima24.al+'&cliente='+id(41)),200)
+ assert.equal(filtrato.documenti,1);assert.equal(filtrato.dati[0].numero,'OGGI');assert.equal(filtrato.dati[0].netto_unitario,6)
+ const aperti=await check<Tot>('ordini in attesa separati',call(mov+'&vista=inseriti'),200)
+ assert.deepEqual(aperti.dati.map(d=>d.numero).sort(),['ATTESA','BOZZA'])
+ const bozzeArt=await check<Tot>('ultime revisioni bozze per articolo',call(mov.replace(id(993),id(81))+'&vista=bozze&dal=2026-01-01&al=2026-12-31'),200)
+ assert.ok(bozzeArt.documenti>0);assert.ok(bozzeArt.dati.every(d=>d.numero.startsWith('B-')))
+ const duplicate=await check<Tot>('più righe dello stesso ordine',call(mov.replace(id(993),id(994))+'&cliente='+id(41)),200)
+ assert.equal(duplicate.documenti,1);assert.equal(duplicate.righe,2);assert.equal(duplicate.totali[0].quantita,4)
+ await db.query(`WITH doc AS (
+   INSERT INTO agenzia.ordini(agenzia_id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile)
+   VALUES ($1,$2,$3,'10',$4,'inoltrato','USD',15),($1,$2,$3,'2',$4,'inoltrato','EUR',10)
+   RETURNING id,numero,imponibile
+  ) INSERT INTO agenzia.righe_ordine(agenzia_id,mandante_id,ordine_id,articolo_id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,netto_unitario,importo)
+    SELECT $1,$2,id,$5,1,'PROVA-24-A','Prova',1,CASE WHEN numero='2' THEN 'kg' ELSE 'pz' END,20,imponibile,imponibile FROM doc`,
+   [a,ma,id(41),prima24.al,id(993)])
+ const distinti=await check<Tot>('statistiche separate per valuta e unità',call(mov),200)
+ assert.equal(distinti.totali.length,3)
+ for(const verso of ['desc','asc']){
+  const p=await check<{dati:{numero:string}[]}>('ordine numerico '+verso,call(ordineBase+'&ordina=numero&verso='+verso+'&limit=1'),200)
+  assert.equal(p.dati[0].numero,verso==='asc'?'2':'10')
  }
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

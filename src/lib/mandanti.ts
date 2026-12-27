@@ -16,7 +16,7 @@ export const campiDitta = [
 ] as const
 export type CampoDitta=typeof campiDitta[number][0]
 export type DatiDitta=Record<CampoDitta,string>&{attiva:boolean}
-export type SchedaDitta={id:string;revisione:number;dati:DatiDitta}
+export type SchedaDitta={id:string;logo?:string|null;revisione:number;dati:DatiDitta}
 export function nuovaDitta():DatiDitta {
  return {...Object.fromEntries(campiDitta.map(([key])=>[key,''])) as Record<CampoDitta,string>,attiva:true}
 }

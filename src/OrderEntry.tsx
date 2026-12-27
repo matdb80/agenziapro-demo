@@ -16,9 +16,9 @@ type Props={origine?:Origine;torna?:()=>void;mandante:string;nomeMandante:string
 type Elenco={id:string;numero:number;revisione:number;cliente_nome:string;riferimento:string;data_ordine:string;imponibile:number|string}
 type Editor={ordine_originale?:string|null;id:string;numero?:number;rev:number;dati:DatiBozza}
 const sortOptions=[
- {key:'1',by:'famiglia',label:'Famiglia',hint:'Codice crescente. Senza famiglia in fondo.'},
- {key:'2',by:'codice',label:'Codice',hint:'Codice articolo crescente'},
- {key:'3',by:'quantita',label:'Quantità',hint:'Dalla quantità più bassa alla più alta'},
+ {key:'1',by:'famiglia',label:'Famiglia',hint:'Le righe senza famiglia restano in fondo.'},
+ {key:'2',by:'codice',label:'Codice',hint:'Codice articolo'},
+ {key:'3',by:'quantita',label:'Quantità',hint:'Quantità in ordine'},
 ] as const
 type SortOption=typeof sortOptions[number]
 type Modal='sort'|'email'|'review'|'conditions'|'help'|'sales'|'history'|'customer'|'article'|'find'|'remove'|'discard'|'listini'|'activity'
@@ -51,6 +51,7 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  const [snapshot,setSnapshot]=useState<BozzaSalvata|null>(origine?.snapshot??null),[preview,setPreview]=useState<{key:string;value:CalcoloBozza}|null>(origine?.snapshot?{key:fingerprint(origine.dati),value:origine.snapshot.calcolo}:null)
  const [priceError,setPriceError]=useState(''),[client,setClient]=useState<LookupItem|null>(origine?.client??null),[names,setNames]=useState<Record<string,LookupItem>>(origine?.names??{})
  const [active,setActive]=useState(0),[insert,setInsert]=useState<number|null>(null),[extra,setExtra]=useState(false)
+ const [verso,impostaVerso]=useState<'asc'|'desc'>('asc')
  const [sending,setSending]=useState(false)
  const [modal,setModal]=useState<Modal|null>(null),[detail,setDetail]=useState<SchedaCliente|null>(null),[modalError,setModalError]=useState(''),[modalBusy,setModalBusy]=useState(false),[find,setFind]=useState('')
  const customerRef=useRef<HTMLInputElement>(null),articleRef=useRef<HTMLInputElement>(null),refRef=useRef<HTMLInputElement>(null),workRef=useRef<HTMLElement>(null)
@@ -121,8 +122,8 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  const canSort=scrivi&&!busy&&!!d&&d.righe.length>1
  function ordina(option:SortOption){
    if(!d||!canSort||modal!=='sort')return
-   const righe=sortRows(d.righe,names,option.by)
-   const criterio=option.label.toLowerCase()
+   const righe=sortRows(d.righe,names,option.by,verso)
+   const criterio=option.label.toLowerCase()+' in ordine '+(verso==='asc'?'crescente':'decrescente')
    if(righe!==d.righe){
      // La riga selezionata e il punto di inserimento seguono la singola occorrenza.
      const next=righe.indexOf(d.righe[active])
@@ -199,12 +200,12 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  <div className="ap-scroll"><table className="ap-table ap-lines"><thead><tr><th>#</th><th>Codice / descrizione</th><th>Quantità</th><th>Listino</th><th>Condizione</th>{manuale&&<th>Sc. man. %</th>}<th>Netto unit.</th><th>Importo</th><th></th></tr></thead>
  <tbody>{d.righe.map((r,i)=>{const a=names[r.articolo_id],p=calc?.righe[i],unica=uniche.articoli?.has(r.articolo_id);return <tr key={i} className={i===active?'ap-active-row':''} onClick={()=>setActive(i)} onFocus={()=>setActive(i)}><td className="ap-muted">{i+1}</td><td>
  <div className="ap-line-article">
-  {!unica&&<button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
+  <button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
    title="Storico vendite al cliente · ultimi 24 mesi"
    aria-label={'Storico vendite di '+(a?.code??p?.codice??'articolo')+' al cliente, ultimi 24 mesi, riga '+(i+1)}
    disabled={busy||!d.cliente_id||uniche.inAttesa} onClick={e=>{setActive(i);openModal('sales');focusReturn.current=e.currentTarget}}>
    <History size={18} aria-hidden="true"/>
-  </button>}
+  </button>
   <button type="button" title="Apri scheda articolo" disabled={busy} className="ap-line-name" onClick={e=>{setActive(i);openModal('article');focusReturn.current=e.currentTarget}}><strong>{a?.code??p?.codice??'Articolo'}</strong><span>{a?.name??p?.descrizione??''}{a?.detail&&<> <FamilyCode codice={a.detail} descrizione={a.descrizioneFamiglia}/></>}</span></button>
  </div>
  {unica&&<small className="ap-sale-only">Unica vendita negli ultimi 2 anni</small>}
@@ -225,8 +226,12 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  {actions}
  </>}
  <Dialog open={modal!==null} onOpenChange={v=>{if(!v&&!busy&&!sending)closeModal()}}><DialogContent className={'ap-dialog '+(['email','sales','history','listini','activity','article'].includes(modal??'')?'ap-dialog-wide':modal==='sort'?'ap-sort-dialog':'')} onKeyDown={dialogKeys} onCloseAutoFocus={e=>{e.preventDefault();restoreFocus()}} onEscapeKeyDown={e=>{if(busy)e.preventDefault()}}>
- <DialogTitle>{({sort:'Ordinamento righe',email:'Conferma ordine via email',review:'Controllo finale',conditions:'Condizioni commerciali',help:'Comandi da tastiera',sales:'Storico vendite · ultimi 24 mesi',history:'Storico e confronto articolo',customer:'Scheda cliente',article:'Scheda articolo',find:'Ricerca nelle righe',remove:'Rimuovere la riga?',discard:'Abbandonare le modifiche?',listini:'Listini e condizioni registrate',activity:'Storico cliente e fatture'})[modal??'help']}</DialogTitle><DialogDescription>{modal==='sort'?'Scegli con un clic o premi 1, 2 o 3.':nomeMandante+' · Ambiente di collaudo'}</DialogDescription>
+ <DialogTitle>{({sort:'Ordinamento righe',email:'Conferma ordine via email',review:'Controllo finale',conditions:'Condizioni commerciali',help:'Comandi da tastiera',sales:'Storico vendite · '+(client?.name||client?.code||'Cliente')+' · ultimi 24 mesi',history:'Storico e confronto articolo',customer:'Scheda cliente',article:'Scheda articolo',find:'Ricerca nelle righe',remove:'Rimuovere la riga?',discard:'Abbandonare le modifiche?',listini:'Listini e condizioni registrate',activity:'Storico cliente e fatture'})[modal??'help']}</DialogTitle><DialogDescription>{modal==='sort'?'Scegli il verso, poi il criterio con un clic o con 1, 2 o 3.':nomeMandante+' · Ambiente di collaudo'}</DialogDescription>
  {modal==='sort'&&<>
+  <div className="ap-direction" role="group" aria-label="Verso di ordinamento">
+   <button type="button" className="ap-folder" aria-pressed={verso==='asc'} onClick={()=>impostaVerso('asc')}>↑ Crescente</button>
+   <button type="button" className="ap-folder" aria-pressed={verso==='desc'} onClick={()=>impostaVerso('desc')}>↓ Decrescente</button>
+  </div>
   <div className="ap-sort-options">{sortOptions.map(o=>
    <button key={o.key} type="button" className="ap-secondary" aria-keyshortcuts={o.key} onClick={()=>ordina(o)} disabled={!canSort}>
     <kbd>{o.key}</kbd><span>{o.label}<small>{o.hint}</small></span><ChevronRight size={17} aria-hidden="true"/>
@@ -240,7 +245,6 @@ export default function OrderEntry({mandante,nomeMandante,scrivi,manuale,request
  {modal==='help'&&<div className="ap-shortcuts">{shortcuts.map(([k,t])=><div key={k}><kbd>{k}</kbd><span>{t}</span></div>)}<p className="ap-muted">Alcuni tasti F sono riservati dal browser. I pulsanti equivalenti restano disponibili.</p></div>}
  {modal==='sales'&&selectedRow&&d?.cliente_id&&<>
   <div className="ap-sales-context">
-   <div><small>Cliente</small><strong>{client?.code} · {client?.name}</strong></div>
    <div><small>Articolo</small><strong>{names[selectedRow.articolo_id]?.code} · {names[selectedRow.articolo_id]?.name}</strong></div>
   </div>
   <CustomerArticleSales key={d.cliente_id+selectedRow.articolo_id} request={request} q={q}

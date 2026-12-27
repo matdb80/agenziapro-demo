@@ -19,6 +19,7 @@ ogni comando disponibile da tastiera è disponibile anche come pulsante.
 | Freccia su | Campo / griglia | Campo o riga precedente; nelle liste sposta la selezione. |
 | Esc | Maschera / finestra | Esce dalla finestra attiva; se esistono modifiche della bozza chiede conferma prima di scartarle. |
 | F1 | Campo | Guida contestuale. |
+| Shift+F2 | Righe dell’ordine | Scegli Crescente o Decrescente e premi 1 per famiglia, 2 per codice o 3 per quantità. Le righe prive del dato restano in fondo. |
 | F2 | Codice cliente/articolo, campo codificato | Ricerca o elenco dei valori; precompila il filtro con il testo digitato. |
 | F3 | Cliente / prezzo | Ricerca per nominativo; sul prezzo consultazione dei listini (convenzione contestuale). |
 | F4 | Cliente / articolo / elenco documenti | Altri criteri cliente; scheda articolo con permessi; nuovo documento in elenco. |

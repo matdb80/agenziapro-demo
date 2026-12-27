@@ -1,6 +1,6 @@
 import {useRead} from '../hooks/useRead'
 import {useState} from 'react'
-import {variazione,scontiStorici} from '../lib/storico'
+import {variazione,scontoRigaStorica} from '../lib/storico'
 import {dateIt} from '../lib/order-entry'
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
 type Hist={importo:string;numero:string;data_ordine:string;valuta:string;quantita:string;um:string;netto_unitario:string;codice_snapshot:string;descrizione_snapshot:string;cliente_nome:string|null;listino_unitario:string;sconti_sequenza:string[]}
@@ -28,12 +28,12 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesP
   {!data.dati.length?<p role="status">Nessun ordine di questo articolo per il cliente nel periodo selezionato.</p>:
    <div className="ap-scroll ap-sales-scroll">
     <table className="ap-table ap-sales" aria-label="Ordini del cliente per questo articolo negli ultimi 24 mesi">
-     <thead><tr><th>Data / ordine</th><th>Quantità</th><th>Listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th>{attuale&&<th>Variazione</th>}</tr></thead>
+     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th>{attuale&&<th>Variazione</th>}</tr></thead>
      <tbody>{data.dati.map((h,i)=><tr key={offset+i}>
-      <td><strong>{dateIt(h.data_ordine)}</strong><small className="ap-muted block">{h.numero}{h.stato==='storico_non_classificato'?' · Archivio':''}</small></td>
-      <td data-label="Quantità">{Number(h.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {h.um}</td>
-      <td data-label="Listino" className="ap-num">{formatPrice(h.listino_unitario)} {h.valuta}</td>
-      <td data-label="Sconti">{scontiStorici(h.sconti_sequenza)}</td>
+      <td><strong>{dateIt(h.data_ordine)}</strong><small className="ap-muted block">N. {h.numero}{h.stato==='storico_non_classificato'?' · Archivio':''}</small></td>
+      <td data-label="Qtà ordinata">{Number(h.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {h.um}</td>
+      <td data-label="Prezzo listino" className="ap-num">{formatPrice(h.listino_unitario)} {h.valuta}</td>
+      <td data-label="Sconti">{scontoRigaStorica(h)}</td>
       <td data-label="Netto unitario" className="ap-num"><strong>{formatPrice(h.netto_unitario)} {h.valuta}</strong></td>
       <td data-label="Importo" className="ap-num">{decimal(h.importo)} {h.valuta}</td>
       {attuale&&<td data-label="Variazione" className="ap-num">{variazione(attuale,h)}</td>}
@@ -58,7 +58,7 @@ export function ArticleHistory({request,q,cliente,articolo,attuale,ambitoFisso}:
  const {data,error}=useRead<{dati:Hist[];altre:boolean}>(request,'/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&ambito='+ambito+'&confronto='+confronto+'&offset='+offset)
  const pages=data&&<div className="ap-actions"><button className="ap-secondary" disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>Precedente</button><button className="ap-secondary" disabled={!data.altre} onClick={()=>setOffset(offset+50)}>Successiva</button></div>
  return <>{!ambitoFisso&&<div className="ap-consult-filters"><fieldset><legend>Ambito</legend>{[['cliente','Cliente attuale'],['mandante','Tutti i clienti del mandante']].map(([v,t])=><button key={v} className={ambito===v?'ap-primary':'ap-secondary'} aria-pressed={ambito===v} onClick={()=>{setAmbito(v);setOffset(0)}}>{t}</button>)}</fieldset><fieldset><legend>Confronto</legend>{[['articolo','Stesso articolo'],['famiglia','Altri articoli della famiglia']].map(([v,t])=><button key={v} className={confronto===v?'ap-primary':'ap-secondary'} aria-pressed={confronto===v} onClick={()=>{setConfronto(v);setOffset(0)}}>{t}</button>)}</fieldset></div>}
- {!data?<Loading error={error}/>:<>{pages}{!data.dati.length?<p>Nessun ordine storico corrispondente. Il confronto per famiglia richiede una famiglia associata a catalogo.</p>:<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Data / ordine','Articolo',...(ambito==='mandante'?['Cliente']:[]),'Q.tà','Listino','Sconti','Netto unit.','Importo storico',...(confronto==='articolo'&&attuale?['Variazione']:[])].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.dati.map((h,i)=><tr key={i}><td>{dateIt(h.data_ordine)}<small className="ap-muted block">{h.numero}</small></td><td><strong>{h.codice_snapshot}</strong><small className="ap-muted block">{h.descrizione_snapshot}</small></td>{ambito==='mandante'&&<td>{h.cliente_nome??'—'}</td>}<td>{Number(h.quantita)} {h.um}</td><td className="ap-num">{decimal(h.listino_unitario,3)}</td><td>{scontiStorici(h.sconti_sequenza)}</td><td className="ap-num">{formatPrice(h.netto_unitario)} {h.valuta}</td>
+ {!data?<Loading error={error}/>:<>{pages}{!data.dati.length?<p>Nessun ordine storico corrispondente. Il confronto per famiglia richiede una famiglia associata a catalogo.</p>:<div className="ap-scroll"><table className="ap-table"><thead><tr>{['Data / ordine','Articolo',...(ambito==='mandante'?['Cliente']:[]),'Q.tà','Listino','Sconti','Netto unit.','Importo storico',...(confronto==='articolo'&&attuale?['Variazione']:[])].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.dati.map((h,i)=><tr key={i}><td>{dateIt(h.data_ordine)}<small className="ap-muted block">{h.numero}</small></td><td><strong>{h.codice_snapshot}</strong><small className="ap-muted block">{h.descrizione_snapshot}</small></td>{ambito==='mandante'&&<td>{h.cliente_nome??'—'}</td>}<td>{Number(h.quantita)} {h.um}</td><td className="ap-num">{decimal(h.listino_unitario,3)}</td><td>{scontoRigaStorica(h)}</td><td className="ap-num">{formatPrice(h.netto_unitario)} {h.valuta}</td>
  <td className="ap-num">{decimal(h.importo)} {h.valuta}</td>
  {confronto==='articolo'&&attuale&&<td className="ap-num">{variazione(attuale,h)}</td>}</tr>)}</tbody></table></div>}{pages}</>}
  <small className="ap-muted">{attuale&&confronto==='articolo'?'Variazione del netto della bozza ('+decimal(attuale.netto,3)+' € / '+attuale.um+') rispetto al netto storico, a parità di valuta e unità di misura. ':''}Importi originali. Escluse le nuove bozze.</small></>

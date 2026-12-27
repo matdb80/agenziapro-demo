@@ -1,4 +1,7 @@
-import {useState} from 'react'
+import {useRef,useState} from 'react'
+import OrderLookup,{type LookupItem} from './OrderLookup'
+import {cercaClienti} from '../lib/ricerca'
+import MovimentiArticolo from './MovimentiArticolo'
 import {dateIt,money} from '../lib/order-entry'
 import {fmt,tipi,type Fascia} from '../lib/fasce'
 import {useRead} from '../hooks/useRead'
@@ -48,15 +51,21 @@ export function FamilyCode({codice,descrizione}:{codice:string;descrizione?:stri
 }
 
 export function ArticleCard({request,q,cliente,nomeCliente,articolo,anno,chiudi,riga}:Props){
- const [ambito,scegli]=useState<Ambito>('cliente'),[offset,pagina]=useState(0),[storico,vediOrdini]=useState(false)
- const path='/api/scheda-articolo'+q+'&articolo='+encodeURIComponent(articolo)+'&ambito='+ambito+
-  (ambito==='cliente'?'&cliente='+encodeURIComponent(cliente):'')+'&offset='+offset
+ const catalogo=!cliente
+ const [ambito,scegli]=useState<Ambito>(catalogo?'mandante':'cliente'),[offset,pagina]=useState(0),[storico,vediOrdini]=useState(catalogo)
+ const [filtro,filtra]=useState<LookupItem>()
+ const input=useRef<HTMLInputElement>(null)
+ const corrente=ambito==='cliente'?cliente:filtro?.id
+ const scope=corrente?'cliente':'mandante'
+ const mandante=new URLSearchParams(q).get('mandante')??''
+ const path='/api/scheda-articolo'+q+'&articolo='+encodeURIComponent(articolo)+'&ambito='+scope+
+  (corrente?'&cliente='+encodeURIComponent(corrente):'')+'&offset='+offset
  const {data,error}=useRead<Scheda>(request,path)
  const elenco=data?.listini??[]
  const annoRif=anno??Number(data?.oggi.slice(0,4))
  const listino=elenco.find(l=>l.anno===annoRif)
  return <div className="ap-article-card">
-  {data&&<header>
+  {data&&!catalogo&&<header>
    <h3><span>{data.codice}</span> · {data.descrizione}</h3>
    <p className="ap-muted">Famiglia · {data.famiglia||'Non indicata'}{data.descrizione_famiglia&&' · '+data.descrizione_famiglia}</p>
   </header>}
@@ -66,20 +75,31 @@ export function ArticleCard({request,q,cliente,nomeCliente,articolo,anno,chiudi,
    <span>{riga.condizione}</span>
    <strong>Netto {numero(riga.netto)} {riga.valuta} / {riga.um}</strong>
   </div>}
-  <div className="ap-article-head">
+  <div className={catalogo?'ap-scheda-strumenti':'ap-scheda-ordine'}>
+  {catalogo?<div className="ap-direction" role="group" aria-label="Consultazione articolo">
+    <button className="ap-folder" type="button" aria-pressed={storico} onClick={()=>vediOrdini(true)}>Vendite e ordini</button>
+    <button className="ap-folder" type="button" aria-pressed={!storico} onClick={()=>vediOrdini(false)}>Condizioni clienti</button>
+  </div>:<div className="ap-article-head">
    <div role="group" aria-label="Ambito delle condizioni" className="ap-article-head">
     {(['cliente','mandante'] as const).map(v=><button type="button" className="ap-folder" key={v}
-     aria-pressed={ambito===v} onClick={()=>{scegli(v);pagina(0)}}>
+     aria-pressed={ambito===v&&!filtro} onClick={()=>{scegli(v);filtra(undefined);pagina(0)}}>
       {v==='cliente'?'Cliente dell’ordine':'Tutti i clienti della mandante'}
     </button>)}
    </div>
    <button type="button" className="ap-text-btn" onClick={()=>vediOrdini(!storico)}>{storico?'Torna alle condizioni':'Vedi ordini precedenti'}</button>
+  </div>}
+  <div className="ap-filter-cliente">
+   <OrderLookup label="Cerca cliente" placeholder="Codice o ragione sociale" inputRef={input}
+    search={cercaClienti(request,mandante,false)} select={c=>{scegli('mandante');filtra(c);pagina(0)}} selected={filtro?filtro.code+' · '+filtro.name:undefined}/>
+   {filtro&&<button type="button" className="ap-secondary" onClick={()=>{filtra(undefined);pagina(0)}}>Tutti i clienti</button>}
+  </div>
   </div>
   {ambito==='cliente'&&nomeCliente&&storico&&<strong>{nomeCliente}</strong>}
-  {storico?<ArticleHistory key={ambito} ambitoFisso={ambito} request={request} q={q} cliente={cliente} articolo={articolo}/>:
-   error?<p className="ap-error" role="alert">{error}</p>:!data?<p role="status">Caricamento…</p>:<>
+  {error?<p className="ap-error" role="alert">{error}</p>:!data?<p role="status">Caricamento…</p>:<>
+    {(!storico||catalogo)&&<>
     <div className="ap-article-head">
      <strong>Condizioni in corso al {dateIt(data.oggi)}</strong>
+     {catalogo&&data.famiglia&&<span className="ap-muted">Famiglia {data.famiglia}{data.descrizione_famiglia&&' · '+data.descrizione_famiglia}</span>}
      <span>Listino {annoRif} · {listino?<b>{money(listino.prezzo,3)} / {listino.um}</b>:'Non disponibile'}</span>
     </div>
     {!!elenco.length&&<details><summary>Listini annuali ({elenco.length})</summary>
@@ -87,7 +107,9 @@ export function ArticleCard({request,q,cliente,nomeCliente,articolo,anno,chiudi,
     </details>}
     {data.promo.length?<section className="ap-article-client"><strong>Promozioni per tutti i clienti</strong><Regole righe={data.promo}/></section>:
      <p className="ap-muted">Nessuna promozione in corso.</p>}
-    {ambito==='mandante'&&<div className="ap-article-head">
+    </>}
+    {!storico&&<>
+    {scope==='mandante'&&<div className="ap-article-head">
      <strong>{data.totale?'Clienti con condizioni · '+(offset+1)+'–'+(offset+data.clienti.length)+' di '+data.totale:'Nessuna condizione per singolo cliente.'}</strong>
      {(data.totale>25||offset>0)&&<div className="ap-actions">
       <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>pagina(offset-25)}>Precedente</button>
@@ -96,7 +118,10 @@ export function ArticleCard({request,q,cliente,nomeCliente,articolo,anno,chiudi,
     </div>}
     <div className="ap-article-customers" key={path}>{data.clienti.map(c=><CondizioniCliente key={c.codice} c={c}/>)}</div>
     <small className="ap-muted">Le condizioni di oggi possono differire da quelle della riga per data, quantità e sconti manuali. La consultazione non modifica l’ordine.</small>
+    </>}
    </>}
-  <div className="ap-actions"><button type="button" className="ap-secondary" onClick={chiudi}>Torna all’ordine <kbd>Esc</kbd></button></div>
+  {catalogo&&<div hidden={!storico}><MovimentiArticolo request={request} q={q} cliente={corrente} articolo={articolo}/></div>}
+  {storico&&!catalogo&&<ArticleHistory key={corrente??'tutti'} ambitoFisso={scope} request={request} q={q} cliente={corrente??cliente} articolo={articolo}/>}
+  <div className="ap-actions"><button type="button" className="ap-secondary" onClick={chiudi}>{catalogo?'Torna al catalogo':'Torna all’ordine'} <kbd>Esc</kbd></button></div>
  </div>
 }

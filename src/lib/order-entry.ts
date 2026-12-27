@@ -7,7 +7,7 @@ export function insertAt<T>(rows:T[],row:T,index:number|null):{rows:T[];index:nu
 }
 export type RowOrder='famiglia'|'codice'|'quantita'
 const codeOrder=new Intl.Collator('it',{numeric:true})
-export function sortRows(rows:RigaBozza[],articles:Record<string,{code?:string;detail?:string}>,by:RowOrder){
+export function sortRows(rows:RigaBozza[],articles:Record<string,{code?:string;detail?:string}>,by:RowOrder,verso:'asc'|'desc'='asc'){
  // Raggruppa prima di ordinare: codici come 0981 e 981 restano distinti.
  const groups=new Map<string|number,RigaBozza[]>()
  const missing:RigaBozza[]=[]
@@ -19,7 +19,8 @@ export function sortRows(rows:RigaBozza[],articles:Record<string,{code?:string;d
   if(group)group.push(row)
   else groups.set(key,[row])
  }
- const sorted=[...groups].sort(([a],[b])=>by==='quantita'?Number(a)-Number(b):codeOrder.compare(String(a),String(b)))
+ const direzione=verso==='asc'?1:-1
+ const sorted=[...groups].sort(([a],[b])=>direzione*(by==='quantita'?Number(a)-Number(b):codeOrder.compare(String(a),String(b))))
   .flatMap(([,group])=>group).concat(missing)
  // Un comando ripetuto non invalida il calcolo né una bozza già salvata.
  return sorted.every((row,i)=>row===rows[i])?rows:sorted

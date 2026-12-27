@@ -1,21 +1,10 @@
 import {z} from 'zod'
 import type {ScopedQuery} from './api'
-import {MAX_IMMAGINE,statiSegnalazione,tipiSegnalazione} from '../src/lib/segnalazioni'
+import {immagine} from './immagine'
+import {statiSegnalazione,tipiSegnalazione} from '../src/lib/segnalazioni'
 
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
 const fail=(error:string,status=400)=>json({error},status)
-const immagine=z.string().max(410000).refine(s=>{
- const match=/^data:image\/(webp|jpeg|png);base64,/.exec(s)
- if(!match)return false
- const raw=s.slice(match[0].length),bytes=Buffer.from(raw,'base64')
- if(bytes.length<16||bytes.length>MAX_IMMAGINE||bytes.toString('base64')!==raw)return false
- switch(match[1]){
-  case 'webp':return bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'&&bytes.readUInt32LE(4)+8===bytes.length
-  case 'jpeg':return bytes.readUInt16BE(0)===0xffd8&&bytes.readUInt16BE(bytes.length-2)===0xffd9
-  case 'png':return bytes.toString('hex',0,8)==='89504e470d0a1a0a'&&bytes.toString('ascii',12,16)==='IHDR'
-  default:return false
- }
-})
 const stato=z.enum(Object.keys(statiSegnalazione))
 const nuova=z.object({
  id:z.uuid(),mandante_id:z.uuid().nullable(),pagina:z.string().trim().min(1).max(160),cliente:z.string().trim().max(120),ordine:z.string().trim().max(160),

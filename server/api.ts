@@ -1,5 +1,7 @@
+import {movimentiArticolo} from './movimenti-articolo'
 import {campagneApi} from './campagne'
 import {segnalazioniApi} from './segnalazioni'
+import {immagine} from './immagine'
 import {scritturaDitta} from '../src/lib/mandanti'
 import {repositoryApi} from './repository'
 import {mailApi,type Channel} from './mail'
@@ -42,7 +44,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
-    const aree = [...(authenticate?['/api/scheda-articolo','/api/campagne']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
+    const aree = [...(authenticate?['/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
@@ -74,17 +76,20 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           if(ditta&&!uuid.test(ditta[1]))return json({error:'Identificativo non valido'},400)
           if(scriviDitta){
             if(request.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return json({error:'Formato non valido'},415)
-            const parsed=scritturaDitta.safeParse(await request.json().catch(()=>null))
+            const parsed=scritturaDitta.extend({logo:immagine.nullable().optional()}).safeParse(await request.json().catch(()=>null))
             if(!parsed.success||!!ditta!==(parsed.data.revisione!==null))return json({error:'Verifica i dati della mandante e i campi obbligatori.'},400)
-            const {revisione,dati}=parsed.data
-            const result=await db.query('SELECT agenzia.salva_mandante($1,$2,$3::jsonb) AS id',[ditta?.[1]??null,revisione,JSON.stringify(dati)])
+            const {revisione,dati,logo}=parsed.data
+            const campi=[ditta?.[1]??null,revisione,JSON.stringify(dati)]
+            const result=logo===undefined?await db.query('SELECT agenzia.salva_mandante($1,$2,$3::jsonb) AS id',campi)
+             :await db.query('SELECT agenzia.salva_mandante_con_logo($1,$2,$3::jsonb,$4) AS id',[...campi,logo])
             const id=result.rows[0].id
             const ditte=await elenco()
             if(!ditte.some(m=>m.id===id&&m.gestisci))throw new Error('Ditta non disponibile')
             return json({id,ditte},ditta?200:201)
           }
           if(ditta){
-            const r=await db.query('SELECT agenzia.scheda_mandante($1) AS scheda',[ditta[1]])
+            const r=await db.query(url.searchParams.get('logo')==='1'
+             ?'SELECT agenzia.scheda_mandante_con_logo($1) AS scheda':'SELECT agenzia.scheda_mandante($1) AS scheda',[ditta[1]])
             return r.rows[0]?.scheda?json(r.rows[0].scheda):json({error:'Mandante non disponibile.'},404)
           }
           if(url.searchParams.get('bozze')==='1')return json({dati:await elenco()})
@@ -173,6 +178,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,...(vendite?{dal,al}:{})})
         }
+        if(authenticate&&url.pathname==='/api/movimenti-articolo')return movimentiArticolo(db,user.agenzia_id,mandante,url.searchParams,+offset,+limit)
         if(url.pathname==='/api/scheda-articolo'){
           const articolo=url.searchParams.get('articolo')??'',cliente=url.searchParams.get('cliente')??''
           const ambito=url.searchParams.get('ambito')
@@ -318,14 +324,29 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
              WHERE fo.fattura_id=f.id AND o.mandante_id=f.mandante_id AND o.cliente_mandante_id=f.cliente_mandante_id
              AND (strpos(lower(o.numero),lower($2))>0 OR ${line}))`
           const alias=ordini?'o':'f',data=ordini?'data_ordine':'data_documento'
+          const criterio=url.searchParams.get('ordina')??'data',verso=url.searchParams.get('verso')??'desc'
+          const ordiniSql={
+            data:`${alias}.${data}`,
+            cliente:'lower(c.ragione_sociale)',
+            numero:`CASE WHEN ${alias}.numero ~ '^[0-9]{1,30}$' THEN ${alias}.numero::numeric END`,
+            imponibile:`${alias}.imponibile`,stato:ordini?'o.stato':'f.natura'
+          }
+          if(!Object.hasOwn(ordiniSql,criterio)||!['asc','desc'].includes(verso))return json({error:'Ordinamento non valido'},400)
+          const dir=verso==='asc'?'ASC':'DESC'
+          const ordineSql=ordiniSql[criterio as keyof typeof ordiniSql]+' '+dir+' NULLS LAST'+
+           (criterio==='numero'?`,lower(${alias}.numero) ${dir}`:'')
+          const esatto=url.searchParams.has('ordina')?'':`(lower(${alias}.numero)=lower($2)) DESC,`
           const stmt=`SELECT ${alias}.id,${alias}.numero,${alias}.imponibile,${alias}.valuta,${alias}.${data}::text AS ${data},
-            ${ordini?'o.stato,o.cliente_mandante_id,c.codice_cliente,b.numero AS bozza_numero,b.revisione AS bozza_rev':'f.natura,f.verificato'},c.ragione_sociale
+            ${ordini?'o.stato,o.cliente_mandante_id,c.codice_cliente,b.numero AS bozza_numero,b.revisione AS bozza_rev':`f.natura,f.verificato,f.cliente_mandante_id,c.codice_cliente,
+             (SELECT jsonb_agg(jsonb_build_object('id',o.id,'numero',o.numero,'valuta',o.valuta) ORDER BY o.data_ordine DESC,o.id)
+              FROM agenzia.fatture_ordini fo JOIN agenzia.ordini o ON o.id=fo.ordine_id
+              WHERE fo.fattura_id=f.id AND o.mandante_id=f.mandante_id AND o.cliente_mandante_id=f.cliente_mandante_id) AS collegati`},c.ragione_sociale
             FROM agenzia.${ordini?'ordini o':'documenti_fatturazione f'}
             LEFT JOIN agenzia.clienti_mandanti c ON c.id=${alias}.cliente_mandante_id AND c.mandante_id=${alias}.mandante_id
             ${ordini?'LEFT JOIN agenzia.bozze_ordini b ON b.id=o.id AND b.mandante_id=o.mandante_id':''}
             WHERE ${alias}.mandante_id=$1 AND ($2='' OR strpos(lower(${alias}.numero),lower($2))>0
              OR ${containsName('c.ragione_sociale')} OR ${linked})
-            ORDER BY (lower(${alias}.numero)=lower($2)) DESC,${alias}.${data} DESC,${alias}.id LIMIT $3 OFFSET $4`
+            ORDER BY ${esatto}${ordineSql},${alias}.${data} DESC,${alias}.id LIMIT $3 OFFSET $4`
           const {rows}=await db.query(stmt,[mandante,q,+limit+1,+offset])
           return json({dati:rows.slice(0,+limit),altre:rows.length>+limit,limit:+limit,offset:+offset})
         }

@@ -1,16 +1,18 @@
+import {CustomerArticleSales} from './components/CommercialLookup'
 import {ArticleCard,FamilyCode} from './components/ArticleCard'
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from './components/ui/dialog'
 import OrderEntry,{type Origine} from './OrderEntry'
-import {daArchivio,scontiStorici,type RigaStorica as Riga} from './lib/storico'
+import {daArchivio,scontoRigaStorica,type RigaStorica as Riga} from './lib/storico'
 import {type BozzaSalvata} from './lib/bozze'
 import {Fragment,useEffect,useRef,useState} from 'react'
-import {ChevronDown,ChevronUp,Search} from 'lucide-react'
+import {ChevronDown,ChevronUp,Search,History} from 'lucide-react'
 import {dateIt} from './lib/order-entry'
-type Doc={cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
+type Doc={collegati?:{id:string;numero:string;valuta:string}[]|null;cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
 type Props={bloccaNavigazione:(locked:boolean)=>void;mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;bozze:boolean;sconto_manuale:boolean;clienti:boolean;articoli:boolean};request:<T>(path:string,init?:RequestInit)=>Promise<T>}
 const prezzo=(s:string,min:number)=>Number(s).toLocaleString('it-IT',{minimumFractionDigits:min,maximumFractionDigits:min===2?2:6})
 const errore=(e:unknown)=>e instanceof Error?e.message:'Consultazione non disponibile'
 function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props['mandante'];doc:Doc;id:string;numero:string;request:Props['request'];valuta:string;riordina?:(rows:Riga[])=>void}){
+ const [vendite,storico]=useState<Riga>()
  const [scheda,apri]=useState<Riga>()
  const ultimo=useRef<HTMLButtonElement>(null)
  const [rows,set]=useState<Riga[]>(),[error,fail]=useState('')
@@ -25,19 +27,33 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
   {riordina&&!!rows?.length&&<p className="ap-muted">Copia articoli e quantità con la data di oggi. La nuova bozza usa le condizioni attuali e lascia invariato l’originale.</p>}
   {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:
   <table className="ap-table" aria-label={'Righe ordine '+numero}><thead><tr>{['Codice','Descrizione','Quantità','Listino','Sconti','Netto unitario','Importo'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-  <tbody>{rows.map(r=><tr key={r.id}><td>{mandante.articoli&&mandante.clienti&&r.articolo_id?
+  <tbody>{rows.map(r=><tr key={r.id}><td><div className="ap-line-article">
+   {mandante.ordini&&mandante.articoli&&doc.cliente_mandante_id&&r.articolo_id&&
+    <button type="button" className="ap-icon-btn ap-line-history" aria-haspopup="dialog"
+      title="Storico vendite al cliente · ultimi 24 mesi" aria-label={'Storico vendite di '+r.codice_snapshot+' al cliente, ultimi 24 mesi'}
+      onClick={e=>{ultimo.current=e.currentTarget;storico(r)}}><History size={18}/></button>}
+   {mandante.articoli&&mandante.clienti&&r.articolo_id?
     <button type="button" className="ap-text-btn ap-code-link" title="Apri scheda articolo" onClick={e=>{ultimo.current=e.currentTarget;apri(r)}}>{r.codice_snapshot}</button>
-    :<b title={r.articolo_id?'Scheda non abilitata':'Articolo non collegato al catalogo'}>{r.codice_snapshot}</b>}</td><td>{r.descrizione_snapshot}{r.famiglia&&<> <FamilyCode codice={r.famiglia} descrizione={r.descrizione_famiglia}/></>}</td>
+    :<b title={r.articolo_id?'Scheda non abilitata':'Articolo non collegato al catalogo'}>{r.codice_snapshot}</b>}</div></td><td>{r.descrizione_snapshot}{r.famiglia&&<> <FamilyCode codice={r.famiglia} descrizione={r.descrizione_famiglia}/></>}</td>
    <td>{Number(r.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {r.um}</td>
-   <td className="ap-num">{prezzo(r.listino_unitario,3)} {valuta}</td><td>{scontiStorici(r.sconti_sequenza)}</td>
+   <td className="ap-num">{prezzo(r.listino_unitario,3)} {valuta}</td><td>{scontoRigaStorica(r)}</td>
    <td className="ap-num">{prezzo(r.netto_unitario,3)} {valuta}</td><td className="ap-num">{prezzo(r.importo,2)} {valuta}</td></tr>)}</tbody></table>}
+ {vendite?.articolo_id&&<Dialog open onOpenChange={v=>{if(!v)storico(undefined)}}>
+  <DialogContent className="ap-dialog ap-dialog-wide" onCloseAutoFocus={e=>{e.preventDefault();ultimo.current?.focus()}}>
+   <DialogTitle>Storico vendite · {doc.ragione_sociale||doc.codice_cliente||'Cliente'} · ultimi 24 mesi</DialogTitle>
+   <DialogDescription>{mandante.nome} · Ordine originale {numero}</DialogDescription>
+   <div className="ap-sales-context"><div><small>Articolo</small><strong>{vendite.codice_snapshot} · {vendite.descrizione_snapshot}</strong></div></div>
+   <CustomerArticleSales request={request} q={'?mandante='+mandante.id} cliente={doc.cliente_mandante_id} articolo={vendite.articolo_id}/>
+   <div className="ap-actions"><button type="button" className="ap-secondary" onClick={()=>storico(undefined)}>Torna alle righe <kbd>Esc</kbd></button></div>
+  </DialogContent>
+ </Dialog>}
  {scheda?.articolo_id&&<Dialog open onOpenChange={v=>{if(!v)apri(undefined)}}>
   <DialogContent className="ap-dialog ap-dialog-wide" onCloseAutoFocus={e=>{e.preventDefault();ultimo.current?.focus()}}>
    <DialogTitle>Scheda articolo</DialogTitle><DialogDescription>{mandante.nome} · Ordine originale {numero}</DialogDescription>
    <ArticleCard request={request} q={'?mandante='+mandante.id} cliente={doc.cliente_mandante_id} nomeCliente={doc.ragione_sociale??doc.codice_cliente}
     articolo={scheda.articolo_id} chiudi={()=>apri(undefined)}
     riga={{netto:scheda.netto_unitario,quantita:scheda.quantita,listino:scheda.listino_unitario,um:scheda.um,valuta,
-      condizione:'Sconti '+scontiStorici(scheda.sconti_sequenza)}}/>
+      condizione:'Sconti '+scontoRigaStorica(scheda)}}/>
   </DialogContent>
  </Dialog>}
  </td></tr>
@@ -82,8 +98,9 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  const [kind,pick]=useState(mandante.ordini?'ordini':'fatture'),[term,type]=useState(''),[offset,move]=useState(0)
  const [page,show]=useState<{dati:Doc[];altre:boolean}>(),[selected,open]=useState(''),[error,fail]=useState(''),[tick,refresh]=useState(0)
  const input=useRef<HTMLInputElement>(null)
+ const [ordina,criterio]=useState(''),[verso,direzione]=useState('desc')
  const orders=kind==='ordini'
- const path='/api/'+kind+'?'+new URLSearchParams({mandante:mandante.id,offset:String(offset),q:term.trim()})
+ const path='/api/'+kind+'?'+new URLSearchParams({mandante:mandante.id,offset:String(offset),q:term.trim(),...(ordina?{ordina,verso}:{})})
  useEffect(()=>{
   let live=true
   const timer=window.setTimeout(()=>{void request<{dati:Doc[];altre:boolean}>(path).then(r=>{if(live)show(r)}).catch(e=>{if(live)fail(errore(e))})},200)
@@ -103,8 +120,18 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  <label className="ap-label">Cerca in {kind} · F2<input ref={input} data-f2="focus" type="search" maxLength={100} value={term} onChange={e=>{type(e.target.value);reset()}}
  placeholder={orders?'Cliente, codice articolo o numero ordine':'Cliente, n. fattura, ordine o articolo collegato'}/></label>
  <button className="ap-primary"><Search size={16}/> Cerca</button>
- <button type="button" className="ap-secondary" onClick={()=>{type('');reset();input.current?.focus()}}>Azzera</button>
+ <button type="button" className="ap-secondary" onClick={()=>{type('');criterio('');direzione('desc');reset();input.current?.focus()}}>Azzera</button>
  </form>
+ <div className="ap-doc-sort">
+  <label className="ap-label">Ordina per <select value={ordina||'data'} onChange={e=>{criterio(e.target.value);reset()}}>
+   <option value="data">Data</option><option value="numero">Numero</option><option value="cliente">Cliente</option>
+   <option value="imponibile">Imponibile</option><option value="stato">{orders?'Stato':'Natura'}</option>
+  </select></label>
+  <div className="ap-direction" role="group" aria-label="Verso di ordinamento">
+   <button type="button" className="ap-folder" aria-pressed={verso==='asc'} onClick={()=>{criterio(ordina||'data');direzione('asc');reset()}}>↑ Crescente</button>
+   <button type="button" className="ap-folder" aria-pressed={verso==='desc'} onClick={()=>{criterio(ordina||'data');direzione('desc');reset()}}>↓ Decrescente</button>
+  </div>
+ </div>
  {orders&&<p className="ap-muted px-4">{allowed?'Clic sulla riga per modificare l’ordine. Apri “Righe” per consultare i valori originali o creare una nuova bozza.':'Clic sulla riga per consultare i dettagli.'}</p>}
  {loading&&<p role="status" className="px-4">Apertura ordine…</p>}
  {warning&&<p role="alert" className="ap-warning">{warning}</p>}
@@ -118,9 +145,10 @@ export default function Archivio({mandante,request,bloccaNavigazione}:Props){
  {r.bozza_numero&&<span className="ap-tag block">Bozza B-{r.bozza_numero} · rev. {r.bozza_rev}</span>}</td><td>{r.ragione_sociale??'—'}</td>
  <td>{dateIt(r.data_ordine??r.data_documento??'')}</td><td><span className="ap-tag">{(r.stato??r.natura??'').replaceAll('_',' ')}</span></td>
  <td className="ap-num">{Number(r.imponibile).toLocaleString('it-IT',{minimumFractionDigits:2})} {r.valuta}</td>
- <td>{orders&&<button aria-expanded={selected===r.id} aria-controls={selected===r.id?'righe-'+r.id:undefined} onClick={e=>{e.stopPropagation();warn('');last.current=e.currentTarget;open(selected===r.id?'':r.id)}} className="ap-secondary">
- {selected===r.id?<>Chiudi righe <ChevronUp size={15}/></>:<>Righe <ChevronDown size={15}/></>}</button>}</td></tr>
- {selected===r.id&&<Righe mandante={mandante} doc={r} id={r.id} numero={r.numero} valuta={r.valuta} request={request} riordina={allowed?rows=>riordina(r,rows):undefined}/>}</Fragment>)}</tbody></table></div>}
+ <td>{(orders||!!r.collegati?.length)&&<button aria-expanded={selected===r.id} aria-controls={orders&&selected===r.id?'righe-'+r.id:undefined} onClick={e=>{e.stopPropagation();warn('');last.current=e.currentTarget;open(selected===r.id?'':r.id)}} className="ap-secondary">
+ {selected===r.id?<>Chiudi righe <ChevronUp size={15}/></>:<>{orders?'Righe':'Ordini collegati ('+r.collegati?.length+')'} <ChevronDown size={15}/></>}</button>}</td></tr>
+ {selected===r.id&&!orders&&r.collegati?.map(o=><Righe key={o.id} mandante={mandante} doc={r} id={o.id} numero={o.numero} valuta={o.valuta} request={request}/>)}
+ {selected===r.id&&orders&&<Righe mandante={mandante} doc={r} id={r.id} numero={r.numero} valuta={r.valuta} request={request} riordina={allowed?rows=>riordina(r,rows):undefined}/>}</Fragment>)}</tbody></table></div>}
  {!!page.dati.length&&pager}
  </>}
  </fieldset></>

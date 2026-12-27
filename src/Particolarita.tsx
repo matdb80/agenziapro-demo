@@ -63,7 +63,7 @@ function Editor({url,scrivi,bloccaNavigazione,request,coppia}:Props&{url:string;
  async function save(esci?:()=>void){
   if(!original||busy||!scrivi)return
   if(!ok){error('Correggi le fasce evidenziate prima di salvare.');return}
-  if(!fasce.length&&!window.confirm('Rimuovere tutte le particolarità per questo abbinamento?'))return
+  if(!fasce.length&&!window.confirm('Ritirare tutte le fasce di questo cliente per l’articolo? Il prezzo potrebbe aumentare. L’operazione viene registrata.'))return
   wait(true);error('')
   try{
    reset(await request<Data>(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({fasce,revisione:original.revisione})}))

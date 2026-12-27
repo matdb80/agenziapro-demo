@@ -1,10 +1,11 @@
+import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import type {WithIdentity} from './api'
 import type {BozzaSalvata} from '../src/lib/bozze'
 import {pdfBozza} from '../src/lib/pdf-bozza'
 export const fileSchema=z.object({filename:z.string().min(5).max(160).regex(/^[^/\\\r\n]+\.(pdf|xlsx|xls)$/i).refine(name=>![...name].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)),content:z.string().min(4).max(14000000)}).strict()
 const input=z.object({
- id:z.uuid(),cliente:z.uuid(),destinatario:z.email().max(254),oggetto:z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
+ reinvioDi:z.uuid().optional(),id:z.uuid(),cliente:z.uuid(),destinatario:z.email().max(254),oggetto:z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
  testo:z.string().trim().min(1).max(12000),ordine:z.object({id:z.uuid(),revisione:z.number().int().positive()}).strict().nullable(),
  allegati:z.array(fileSchema).max(8),
  campagna:z.uuid().optional(),revisionePromo:z.int().positive().optional(),confermato:z.literal(true),modalita:z.enum(['simulata','reale'])
@@ -68,14 +69,31 @@ export async function mailApi<C>(req:Request,url:URL,identity:C,session:WithIden
    const order=(await db.query(`SELECT o.id,o.numero,o.revisione,r.dati,r.calcolo FROM agenzia.bozze_ordini o JOIN agenzia.revisioni_bozza r ON r.bozza_id=o.id AND r.revisione=o.revisione
     WHERE o.id=$1 AND o.mandante_id=$2 AND o.revisione=$3 AND (r.dati->>'cliente_id')::uuid=$4`,[b.ordine.id,m,b.ordine.revisione,b.cliente])).rows[0] as unknown as BozzaSalvata
    if(!order||!order.calcolo.minime_rispettate)return fail('Revisione non corrente, cliente diverso o quantità minima non rispettata.',409)
+   if(order.calcolo.imponibile<=0||order.calcolo.righe.some(r=>r.netto<=0))return fail('Bozza a valore nullo. Ricalcola e salva prima di inviare.',409)
+   if(/conferma (?:del (?:vostro )?)?ordine/i.test(b.oggetto+' '+b.testo))return fail('Questa bozza è un riepilogo. Verifica oggetto e testo prima di inviare.',409)
    numero=order.numero
    const pdf=pdfBozza(order,String(user.mandante),true)
-   files.push({filename:'Conferma-B-'+numero+'-rev-'+order.revisione+'.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')})
+   files.push({filename:'Riepilogo-B-'+numero+'-rev-'+order.revisione+'.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')})
   }
   const state=channel?'in_corso':'simulata'
-  const result=await db.query(`INSERT INTO agenzia.invio_email(id,agenzia_id,mandante_id,cliente_id,utente_id,operatore,cliente_nome,mittente,destinatario,oggetto,testo,allegati,bozza_id,revisione,numero,stato,campagna_id)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17) ON CONFLICT(id) DO NOTHING RETURNING id`,
-   [b.id,user.agenzia_id,m,b.cliente,user.utente_id,user.nome,cliente.ragione_sociale,mittente,b.destinatario,b.oggetto,b.testo,JSON.stringify(files.map(f=>({nome:f.filename,byte:Buffer.byteLength(f.content,'base64')}))),b.ordine?.id??null,b.ordine?.revisione??null,numero,state,b.campagna??null])
+  // Serializza per destinatario anche se due finestre generano UUID differenti.
+  const target=b.destinatario.toLowerCase()
+  const impronta=createHash('sha256').update(JSON.stringify(b.ordine??(b.campagna?
+    [b.campagna,b.revisionePromo]:[b.oggetto,b.testo,files]))).digest('hex')
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[m+':'+target])
+  const prior=(await db.query(`SELECT id,stato,istante FROM agenzia.invio_email
+   WHERE mandante_id=$1 AND lower(destinatario)=$2
+     AND (stato='simulata')=$3 AND stato<>'errore'
+     AND (impronta=$4 OR (bozza_id=$5 AND revisione=$6)
+       OR (impronta IS NULL AND campagna_id=$7))
+   ORDER BY istante DESC,id LIMIT 1`,[m,target,!channel,impronta,b.ordine?.id??null,b.ordine?.revisione??null,b.campagna??null])).rows[0]
+  if(prior&&(prior.stato==='in_corso'||b.reinvioDi!==prior.id||b.id===prior.id)){
+   return json({error:'Invio già registrato. Controlla l’esito prima di ripetere.',precedente:prior},409)
+  }
+  if(b.reinvioDi&&!prior)return fail('Invio precedente non corrispondente. Ricontrolla i dati.',409)
+  const result=await db.query(`INSERT INTO agenzia.invio_email(id,agenzia_id,mandante_id,cliente_id,utente_id,operatore,cliente_nome,mittente,destinatario,oggetto,testo,allegati,bozza_id,revisione,numero,stato,campagna_id,impronta,reinvio_di)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(id) DO NOTHING RETURNING id`,
+   [b.id,user.agenzia_id,m,b.cliente,user.utente_id,user.nome,cliente.ragione_sociale,mittente,b.destinatario,b.oggetto,b.testo,JSON.stringify(files.map(f=>({nome:f.filename,byte:Buffer.byteLength(f.content,'base64')}))),b.ordine?.id??null,b.ordine?.revisione??null,numero,state,b.campagna??null,impronta,b.reinvioDi??null])
   if(!result.rows.length)return fail('Richiesta già registrata. Controlla il registro prima di riprovare.',409)
   if(!channel)return json({stato:state},201)
   return {id:b.id,channel,message:{to:b.destinatario,subject:b.oggetto,text:b.testo,attachments:files}}

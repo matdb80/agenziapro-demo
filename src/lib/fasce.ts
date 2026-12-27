@@ -54,5 +54,19 @@ export function verificaFasce(fasce:Fascia[],listino:number|null|undefined,scont
   if(nuovo>prima)problemi.set(f.soglia,'Questa modifica supera il netto già salvato di '+euro(prima)+'.')
   limite=nuovo
  }
+ // Una rimozione totale resta un'azione esplicita, confermata separatamente.
+ if(fasce.length&&listino){
+  const base=prezzo({tipo:'sconto',valore:sconto,soglia:0},listino,0)!
+  const soglie=[...new Set([...salvate,...fasce].map(f=>f.soglia))].sort((a,b)=>a-b)
+  const minimo=(righe:Fascia[],q:number)=>Math.min(base,...righe.filter(r=>r.soglia<=q)
+   .map(r=>prezzo(r,listino,sconto)??0).filter(v=>v>0))
+  for(const [i,q] of soglie.entries()){
+   const prima=minimo(salvate,q),dopo=minimo(fasce,q)
+   if(dopo<=prima)continue
+   const ref=applicata(fasce,q)??fasce[0]
+   const intervallo=soglie[i+1]?' fino a '+fmt(soglie[i+1])+' esclusi':' in poi'
+   if(!problemi.has(ref.soglia))problemi.set(ref.soglia,'Da '+fmt(q)+intervallo+' il netto passerebbe da '+euro(prima)+' a '+euro(dopo)+'. Mantieni o migliora il prezzo precedente.')
+  }
+ }
  return problemi
 }

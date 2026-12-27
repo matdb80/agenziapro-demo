@@ -15,7 +15,7 @@ export const schemaSalvaBozza=z.object({id:uuid,revisione:z.number().int().min(0
 export type DatiBozza=z.infer<typeof schemaBozza>
 export type RigaBozza=DatiBozza['righe'][number]
 export type CalcoloBozza={cliente:{codice:string;nome:string;indirizzo:string;cap:string;citta:string;provincia:string;pagamento:string};
- righe:{articolo_id:string;codice:string;descrizione:string;um:string;quantita:number;listino:number;netto:number;importo:number;fonte:string;sconto:string;minima:number|null;sotto_minima:boolean;promo?:import('./campagne').Segnale}[];
+ righe:{articolo_id:string;codice:string;descrizione:string;um:string;quantita:number;listino:number;netto:number;importo:number;fonte:string;sconto:string;minima:number|null;sotto_minima:boolean;avviso?:string;promo?:import('./campagne').Segnale}[];
  lordo:number;sconto_testata:number;imponibile:number;minime_rispettate:boolean;versione_calcolo:string}
 export type BozzaSalvata={famiglie?:Record<string,{detail:string;descrizioneFamiglia?:string|null}>|null;ordine_originale?:string|null;id:string;numero:number;revisione:number;calcolo:CalcoloBozza;dati:DatiBozza}
 export function nuovaBozza():DatiBozza{

@@ -11,14 +11,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { campiCliente, vuotoCliente, schemaCliente, type Cliente, type DatiCliente } from './lib/anagrafiche'
 
 type Summary = {id:string;codice_cliente:string;ragione_sociale:string;citta:string;attivo:boolean}
+type Corrispondenza=Summary&{mandante:string;locale:boolean;indirizzo:string}
 type Articolo = {id:string;codice:string;descrizione:string;famiglia:string|null}
 type Props = {
-  mandante:string; commerciale?:boolean; tipo:'clienti'|'articoli'; scrivi:boolean
+  iniziale?:string;chiudi?:()=>void;mandante:string; commerciale?:boolean; tipo:'clienti'|'articoli'; scrivi:boolean
   request:<T>(path:string,init?:RequestInit)=>Promise<T>; bloccaNavigazione:(locked:boolean)=>void
 }
 const btn='rounded bg-slate-700 px-4 py-2 text-white disabled:opacity-40'
 const secondary='rounded border border-slate-300 px-3 py-2 disabled:opacity-40'
-export default function Anagrafiche({mandante,commerciale,tipo,scrivi,request,bloccaNavigazione}:Props){
+export default function Anagrafiche({iniziale,chiudi,mandante,commerciale,tipo,scrivi,request,bloccaNavigazione}:Props){
   const [articolo,scheda]=useState<Articolo>()
   const riga=useRef<HTMLTableRowElement>(null)
   const searchRef=useRef<HTMLInputElement>(null)
@@ -50,11 +51,17 @@ export default function Anagrafiche({mandante,commerciale,tipo,scrivi,request,bl
     if(tipo!=='clienti')return
     let active=true
     const seq=++sequence.current
+    if(iniziale){
+      void request<Cliente>('/api/clienti/'+encodeURIComponent(iniziale)+'?mandante='+encodeURIComponent(mandante))
+       .then(({id,revisione,...dati})=>{if(active)setEditing({id,revisione,dati:{...dati,sopra_euro:dati.sopra_euro?.replace('.',',')??''}})})
+       .catch(()=>{if(active)setError('Scheda non disponibile.')})
+      return()=>{active=false}
+    }
     void request<{dati:Summary[];altre:boolean}>('/api/clienti?mandante='+encodeURIComponent(mandante))
       .then(result=>{if(active&&seq===sequence.current){setRows(result.dati);setMore(result.altre);setLoaded(true)}})
       .catch(e=>{if(active&&seq===sequence.current)setError(e instanceof Error?e.message:'Ricerca non disponibile')})
     return()=>{active=false}
-  },[mandante,tipo,request])
+  },[mandante,tipo,request,iniziale])
   async function search(q=query,next=0){
     if(busy&&editing===null)return
     const seq=++sequence.current
@@ -108,14 +115,19 @@ export default function Anagrafiche({mandante,commerciale,tipo,scrivi,request,bl
     <button type="button" className="ap-secondary" onClick={()=>showBook(null)}>{scrivi?'Annulla':'Chiudi'}</button>
   </div>
   useUscita(editing&&scrivi?{nome:editing.dati.ragione_sociale.trim()?'Cliente · '+editing.dati.ragione_sociale:'Nuovo cliente',occupato:busy,salva:esci=>void save(undefined,esci)}:null)
-  async function save(e?:FormEvent,esci?:()=>void){
+  const [matches,showMatches]=useState<Corrispondenza[]>([])
+  async function save(e?:FormEvent,esci?:()=>void,collega?:string){
     e?.preventDefault();if(!editing||busy||!scrivi)return
     if(!editing.dati.ragione_sociale.trim()||!editing.dati.partita_iva.trim()){setError('Ragione sociale e partita IVA sono obbligatorie.');return}
     const result=schemaCliente.safeParse(editing.dati)
     if(!result.success){setError(result.error.issues.find(i=>i.path[0]==='sopra_euro'||i.message.startsWith('Indirizzo duplicato'))?.message??'Verifica ragione sociale, partita IVA, email e lunghezza dei campi.');return}
     setBusy(true);setError('');setMessage('')
     try{
-      const saved=await request<{id:string;codice_cliente:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione})})
+      if(!editing.id&&!collega){
+        const {corrispondenze}=await request<{corrispondenze:Corrispondenza[]}>(url(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:null,verificaIva:true})})
+        if(corrispondenze.length){showMatches(corrispondenze);return}
+      }
+      const saved=await request<{id:string;codice_cliente:string}>(url(editing.id??''),{method:editing.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dati:result.data,revisione:editing.revisione,collega})})
       setEditing(null);setMessage('Cliente '+saved.codice_cliente+' salvato.');setQuery(saved.codice_cliente)
       if(esci){esci();return}
       await search(saved.codice_cliente)
@@ -124,17 +136,33 @@ export default function Anagrafiche({mandante,commerciale,tipo,scrivi,request,bl
   const address=editing?.dati
   const destination=address&&address.indirizzo.trim()&&(address.citta.trim()||address.cap.trim())
     ?[address.indirizzo,address.cap,address.citta,address.provincia].map(x=>x.trim()).filter(Boolean).join(', '):''
-  const actions=editing&&<div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{setEditing(null);setError('')}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
+  const actions=editing&&<div className="flex flex-wrap gap-2">{scrivi&&<button disabled={busy} className={btn}>Salva cliente</button>}<button type="button" disabled={busy} onClick={()=>{if(chiudi)chiudi();else{setEditing(null);setError('')}}} className={secondary}>{scrivi?'Annulla senza salvare':'Chiudi scheda'}</button>{editing.id&&scrivi&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Ricaricare la scheda perdendo le modifiche non salvate?'))void open(editing.id!)}} className={secondary}>Ricarica scheda</button>}</div>
   const pager=loaded&&<div className="flex gap-2"><button className={secondary} disabled={busy||!offset} onClick={()=>void search(lastQuery,Math.max(0,offset-50))}>Precedente</button><button className={secondary} disabled={busy||!more} onClick={()=>void search(lastQuery,offset+50)}>Successiva</button></div>
   const buttons=<><button type="button" data-f2="search" disabled={busy} className={btn} onClick={()=>{if(!document.activeElement?.closest('form'))searchRef.current?.focus();void search()}}>Cerca · F2</button>
         {tipo==='clienti'&&scrivi&&<button type="button" disabled={busy} className={secondary} onClick={()=>{setEditing({id:null,revisione:null,dati:vuotoCliente()});setError('');setMessage('')}}>+ Nuovo cliente</button>}
         {tipo==='clienti'&&<button type="button" className={secondary} disabled={busy} onClick={()=>setGestione(true)}>Modalità di pagamento</button>}</>
+  if(iniziale&&!editing)return <p role="status">{error||'Caricamento scheda…'}</p>
   return <section data-seg-cliente={editing?.dati.codice_cliente} className="space-y-4 rounded-xl bg-white p-4 shadow-sm">
     <h2 className="text-xl font-semibold">{tipo==='clienti'?'Anagrafica clienti':'Catalogo articoli'}</h2>
     <p className="text-sm text-slate-600">{tipo==='clienti'?'Schede legate al mandante selezionato.':'Cerca per codice, descrizione o famiglia. Seleziona un articolo per aprirne la scheda.'}</p>
     {error&&<p role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}</p>}
     {message&&<p role="status" className="rounded bg-green-50 p-3 text-green-800">{message}</p>}
     {gestione&&<Pagamenti mandante={mandante} scrivi={scrivi} request={request} elenco={modalita} aggiorna={setModalita} chiudi={()=>setGestione(false)} scegli={editing&&scrivi?pagamento:undefined}/>}
+    <Dialog open={matches.length>0} onOpenChange={v=>{if(!v)showMatches([])}}>
+      <DialogContent className="ap-dialog">
+        <DialogTitle>Partita IVA già registrata</DialogTitle>
+        <DialogDescription>Seleziona l’azienda da collegare. Codici e condizioni restano separati per mandante. Per una sede distinta indica il nuovo indirizzo.</DialogDescription>
+        {matches.map(c=><div key={c.id} className="space-y-2">
+          <strong>{c.mandante} · {c.codice_cliente} · {c.ragione_sociale}{!c.attivo&&' (inattivo)'}</strong>
+          <p>{c.indirizzo} {c.citta}</p>
+          <div className="ap-actions">
+            {c.locale&&<button className="ap-secondary" onClick={()=>{if(window.confirm('Abbandonare i dati appena inseriti e aprire la scheda esistente?')){showMatches([]);void open(c.id)}}}>Apri scheda esistente</button>}
+            <button className="ap-primary" onClick={()=>{showMatches([]);void save(undefined,undefined,c.id)}}>{c.locale?'Collega nuova sede':'Collega e salva per questa mandante'}</button>
+          </div>
+        </div>)}
+        <button className="ap-secondary" onClick={()=>showMatches([])}>Torna ai dati inseriti</button>
+      </DialogContent>
+    </Dialog>
     {editing?<form onSubmit={save} className="space-y-4">
       <h3 className="font-semibold">{editing.id?'Scheda cliente':'Nuovo cliente'}</h3>
       {actions}

@@ -14,6 +14,7 @@ try{
   for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/migrations/008_email_referenti.sql','db/migrations/010_codici_cliente.sql','db/migrations/015_famiglie.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
   await db.query("UPDATE agenzia.clienti_mandanti SET pagamento='Termine storico' WHERE id=$1",[cma])
   await db.exec(await readFile(new URL('./db/migrations/012_condizioni_clienti.sql',import.meta.url),'utf8'))
+  await db.exec(await readFile(new URL('./db/migrations/025_identita_clienti.sql',import.meta.url),'utf8'))
   await db.query("INSERT INTO agenzia.mandanti(id,agenzia_id,codice,nome) VALUES ($1,$2,'TEST-C','Mandante C')",[mc,a])
   await db.query("INSERT INTO agenzia.clienti_mandanti(agenzia_id,mandante_id,cliente_id,codice_cliente,ragione_sociale) VALUES ($1,$2,$3,'0001','Condiviso C')",[a,mc,ca])
   await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other')",[u,a,reader,other,b])
@@ -68,7 +69,7 @@ try{
   await check('modifica concorrente: revisione obsoleta',call(cli(ma,created.id),'PUT','editor',{dati:data,revisione:1}),409)
   const updated=await check('revisione e stato persistiti',call(cli(ma,created.id)),200)
   assert.equal(updated.revisione,2);assert.equal(updated.attivo,false)
-  await check('modifica rapporto commerciale',call(cli(ma,cma),'PUT','editor',{dati:{...data,codice_cliente:'0001',ragione_sociale:'Modificato A'},revisione:1}),200)
+  await check('modifica rapporto commerciale',call(cli(ma,cma),'PUT','editor',{dati:{...data,partita_iva:'12345678902',codice_cliente:'0001',ragione_sociale:'Modificato A'},revisione:1}),200)
   assert.equal((await db.query<{ragione_sociale:string}>('SELECT ragione_sociale FROM agenzia.clienti_mandanti WHERE mandante_id=$1',[mc])).rows[0].ragione_sociale,'Condiviso C')
   ok('rapporto condiviso non alterato')
   const audit=(await db.query<{azione:string}>("SELECT azione,dettagli FROM agenzia.audit ORDER BY istante,id")).rows
@@ -86,8 +87,22 @@ try{
   await check('solo attivi, esclusione chiusi',call(cli()+'&attivi=1&q=prova'),200).then(x=>assert.equal(x.dati.length,0))
   const dopo=await check('rilettura contatti',call(cli(ma,created.id)),200)
   assert.deepEqual(Reflect.get(dopo,'email_referenti'),contatti.slice(1))
-  const next=await check('progressivo automatico anche dopo disattivazione',call(cli(),'POST','editor',{dati:{...data,codice_cliente:undefined},revisione:null}),201)
+  const next=await check('progressivo automatico anche dopo disattivazione',call(cli(),'POST','editor',{dati:{...data,partita_iva:'12345678903',codice_cliente:undefined},revisione:null}),201)
   assert.equal(next.codice_cliente,'0003')
+  const ripetuto={...data,partita_iva:' it 123.456.789-01 '}
+  await check('IVA normalizzata già presente anche inattiva',call(cli(),'POST','editor',{dati:ripetuto,revisione:null}),409)
+  await check('sede uguale duplicata respinta',call(cli(),'POST','editor',{dati:ripetuto,revisione:null,collega:created.id}),409)
+  await check('collegamento non autorizzato',call(cli(),'POST','editor',{dati:ripetuto,revisione:null,collega:cmb}),409)
+  await check('cambio partita IVA su duplicato',call(cli(ma,next.id),'PUT','editor',{dati:ripetuto,revisione:1}),409)
+  const sedi=()=>call(cli(),'POST','editor',{dati:ripetuto,revisione:null,verificaIva:true}).then(r=>r.json() as Promise<{corrispondenze:unknown[]}>)
+  assert.equal((await sedi()).corrispondenze.length,1)
+  await db.query("INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,'clienti.leggi'),($1,$2,$3,'clienti.scrivi')",[a,u,mc])
+  await check('nuovo rapporto tra mandanti con consenso',call(cli(mc),'POST','editor',{dati:ripetuto,revisione:null,collega:created.id}),201)
+  assert.equal((await sedi()).corrispondenze.length,2)
+  await db.query("DELETE FROM agenzia.abilitazioni WHERE mandante_id=$1 AND utente_id=$2",[mc,u])
+  assert.equal((await sedi()).corrispondenze.length,1)
+  await check('seconda sede esplicita',call(cli(),'POST','editor',{dati:{...ripetuto,indirizzo:'Via Test 3'},revisione:null,collega:created.id}),201)
+  assert.deepEqual((await db.query("select count(distinct cliente_id)::int identita,count(*)::int sedi from agenzia.clienti_mandanti where agenzia.iva_normalizzata(partita_iva)='IT12345678901'")).rows,[{identita:1,sedi:3}])
   const pag='/api/pagamenti?mandante='+ma
   const modalita={id:null,revisione:null,descrizione:'Bonifico 60 gg',attiva:true}
   const create=(dati:typeof data)=>call(cli(),'POST','editor',{dati,revisione:null})
@@ -104,7 +119,7 @@ try{
   await check('modalità senza nome',call(pag,'POST','editor',{...modalita,descrizione:'  '}),400)
   const rev={...modalita,id:pm.id,revisione:1,attiva:false}
   await check('id pagamento di altra agenzia',call(pag.replace(ma,mb),'POST','other',rev),404)
-  const franco={...data,porto:'Franco' as const,sopra_euro:'1.250,75',pagamento:modalita.descrizione}
+  const franco={...data,partita_iva:'12345678904',porto:'Franco' as const,sopra_euro:'1.250,75',pagamento:modalita.descrizione}
   const prova=await check('porto franco e pagamento personalizzato',create(franco),201)
   const scheda=()=>call(cli(ma,prova.id)).then(r=>r.json() as Promise<Cliente>)
   const registrata=await scheda()
@@ -117,10 +132,10 @@ try{
   assert.equal((await scheda()).sopra_euro,'1250.75')
   await check('aggiornamento della descrizione e riattivazione',call(pag,'POST','editor',{...rev,revisione:2,attiva:true,descrizione:'Bonifico a 60 gg'}),200)
   assert.equal((await scheda()).pagamento,modalita.descrizione)
-  await check('porto senza soglia e pagamento attivo',call(cli(ma,prova.id),'PUT','editor',{dati:{...data,porto:'Addebito in fattura',pagamento:'Anticipato'},revisione:2}),200)
+  await check('porto senza soglia e pagamento attivo',call(cli(ma,prova.id),'PUT','editor',{dati:{...data,partita_iva:franco.partita_iva,porto:'Addebito in fattura',pagamento:'Anticipato'},revisione:2}),200)
   assert.equal((await scheda()).sopra_euro,'')
-  await check('porto assegnato',create({...data,porto:'Assegnato'}),201)
-  await check('porto franco incondizionato',create({...data,porto:'Franco'}),201)
+  await check('porto assegnato',create({...data,partita_iva:'12345678905',porto:'Assegnato'}),201)
+  await check('porto franco incondizionato',create({...data,partita_iva:'12345678906',porto:'Franco'}),201)
   await check('porto errato',call(cli(),'POST','editor',{dati:{...data,porto:'Franco? '},revisione:null}),400)
   await check('soglia non per assegnato',create({...data,porto:'Assegnato',sopra_euro:'150'}),400)
   for(const s of ['-1','1,234','12.345','abc','1234567890123','1.2,3'])await check('soglia non valida '+s,create({...data,porto:'Franco',sopra_euro:s}),400)

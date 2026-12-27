@@ -36,7 +36,8 @@ async function get<T>(path:string,init?:RequestInit):Promise<T> {
   const response = await fetch(path,{...init,headers,cache:'no-store'})
   if (!response.ok) {
     const body=await response.json().catch(()=>({}))
-    throw new Error(response.status === 401 ? 'Account non abilitato oppure sessione scaduta.' : response.status === 403 ? 'Operazione non autorizzata.' : typeof body.error==='string'?body.error:'Servizio temporaneamente non disponibile.')
+    if(response.status===409&&body.precedente)throw Object.assign(new Error(body.error),{precedente:body.precedente})
+    throw Object.assign(new Error(response.status === 401 ? 'Account non abilitato oppure sessione scaduta.' : response.status === 403 ? 'Operazione non autorizzata.' : typeof body.error==='string'?body.error:'Servizio temporaneamente non disponibile.'),{risposta:response.status<500})
   }
   return response.json() as Promise<T>
 }
@@ -49,6 +50,7 @@ export default function Connected() {
   const [error,setError] = useState('')
   const [mandante,setMandante] = useState('')
   const [section,setSection]=useState<'home'|'statistiche'|'ditte'|'archivi'|'clienti'|'articoli'|'bozze'|'fasce'|'email'|'promo'>('home')
+  const [bozzaId,setBozzaId]=useState<string>()
   const [newOrder,setNewOrder]=useState(false)
   const [navigationLocked,setNavigationLocked]=useState(false)
   const corrente=useRef<Modifica|null>(null),[bozzeMail]=useState(()=>new Map<string,BozzaMail>())
@@ -98,7 +100,7 @@ export default function Connected() {
     {id:'fasce' as const,label:'Particolarità',icon:Tags,allowed:!!(selected?.clienti&&selected?.articoli)},
     {id:'articoli' as const,label:'Catalogo articoli',icon:Package,allowed:!!selected?.articoli},
   ]
-  function navigate(s:typeof section,newOrder=false){setNewOrder(newOrder);setSection(s)}
+  function navigate(s:typeof section,newOrder=false,id?:string){setBozzaId(id);setNewOrder(newOrder);setSection(s)}
   function seleziona(id:string){
     setMandante(id);navigate('home');window.scrollTo(0,0)
   }
@@ -133,7 +135,7 @@ export default function Connected() {
       </DialogContent>
     </Dialog>
     <Uscita.Provider value={corrente}><div key={view} className="ap-content">{error&&<div role="alert" className="ap-error">{error}</div>}
-    {section==='ditte'?<Mandanti ditte={mandanti} scelta={mandante} request={get} bloccaNavigazione={setNavigationLocked} aggiorna={setMandanti} seleziona={seleziona}/>:!selected?<div className="ap-panel ap-empty"><Building2 size={35}/><h2>Seleziona una ditta mandante</h2><p>{mandanti.length?'Usa il selettore in alto o apri Ditte mandanti dal menu.':'Nessuna mandante abilitata.'}</p></div>:section==='home'||section==='statistiche'?<Dashboard key={mandante+section} mandante={selected} statistiche={section==='statistiche'} request={get} onNavigate={navigate}/>:section==='promo'?<Suspense fallback={<p>Caricamento campagne…</p>}><Campagne bozze={bozzeMail} key={mandante} mandante={selected} request={get} lock={setNavigationLocked}/></Suspense>:section==='email'?<Email archivioBozze={bozzeMail} ditte={mandanti.filter(m=>m.clienti)} key={mandante} mandante={mandante} nome={selected.nome} scrivi={selected.scrivi_clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:section==='fasce'?<Particolarita key={mandante} mandante={mandante} request={get} bloccaNavigazione={setNavigationLocked} scrivi={selected.scrivi_clienti&&selected.sconto_manuale}/>:section==='bozze'?<OrderEntry key={mandante+section} mandante={mandante} nomeMandante={selected.nome} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked} nuovo={newOrder}/>:section==='clienti'||section==='articoli'?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Anagrafiche</div><h1>{section==='clienti'?'Clienti':'Catalogo articoli'}</h1><p>{selected.nome}</p></div></div><div className="ap-legacy"><Anagrafiche key={mandante+section} mandante={mandante} tipo={section} commerciale={selected.clienti&&selected.ordini} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/></div></>:<Archivio bloccaNavigazione={setNavigationLocked} key={mandante} mandante={selected} request={get}/>}
+    {section==='ditte'?<Mandanti ditte={mandanti} scelta={mandante} request={get} bloccaNavigazione={setNavigationLocked} aggiorna={setMandanti} seleziona={seleziona}/>:!selected?<div className="ap-panel ap-empty"><Building2 size={35}/><h2>Seleziona una ditta mandante</h2><p>{mandanti.length?'Usa il selettore in alto o apri Ditte mandanti dal menu.':'Nessuna mandante abilitata.'}</p></div>:section==='home'||section==='statistiche'?<Dashboard key={mandante+section} mandante={selected} statistiche={section==='statistiche'} request={get} onNavigate={navigate}/>:section==='promo'?<Suspense fallback={<p>Caricamento campagne…</p>}><Campagne bozze={bozzeMail} key={mandante} mandante={selected} request={get} lock={setNavigationLocked}/></Suspense>:section==='email'?<Email archivioBozze={bozzeMail} ditte={mandanti.filter(m=>m.clienti)} key={mandante} mandante={mandante} nome={selected.nome} scrivi={selected.scrivi_clienti} request={get} bloccaNavigazione={setNavigationLocked}/>:section==='fasce'?<Particolarita key={mandante} mandante={mandante} request={get} bloccaNavigazione={setNavigationLocked} scrivi={selected.scrivi_clienti&&selected.sconto_manuale}/>:section==='bozze'?<OrderEntry key={mandante+section} mandante={mandante} nomeMandante={selected.nome} scrivi={selected.bozze} manuale={selected.sconto_manuale} request={get} bloccaNavigazione={setNavigationLocked} iniziale={bozzaId} nuovo={newOrder}/>:section==='clienti'||section==='articoli'?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Anagrafiche</div><h1>{section==='clienti'?'Clienti':'Catalogo articoli'}</h1><p>{selected.nome}</p></div></div><div className="ap-legacy"><Anagrafiche key={mandante+section} mandante={mandante} tipo={section} commerciale={selected.clienti&&selected.ordini} scrivi={selected.scrivi_clienti&&selected.clienti} request={get} bloccaNavigazione={setNavigationLocked}/></div></>:<Archivio bloccaNavigazione={setNavigationLocked} key={mandante} mandante={selected} request={get}/>}
     </div></Uscita.Provider><footer className="ap-footer">AgenziaPro · Collaudo · Nessun inoltro alla mandante</footer></div>
     <Segnalazioni request={get} autore={identity.nome} mandante={selected} pagina={nav.find(item=>item.id===section)?.label??'AgenziaPro'}/>
   </main>

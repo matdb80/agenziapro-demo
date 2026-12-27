@@ -43,7 +43,7 @@ try {
     'db/migrations/015_famiglie.sql',
     'db/migrations/017_campagne.sql',
     'db/migrations/018_catalogo_promo.sql',
-    'db/migrations/023_fasce_migliorative.sql',
+    'db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql',
   ])
     await db.exec(await readFile(new URL('./' + name, import.meta.url), 'utf8'))
   await db.query(

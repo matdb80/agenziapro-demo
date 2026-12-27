@@ -1,3 +1,5 @@
+import Anagrafiche from './Anagrafiche'
+import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
 import {useState} from 'react'
 import {ChartNoAxesCombined,FileText,ArrowRight,Plus,ArrowLeft} from 'lucide-react'
 import {dateIt,money} from './lib/order-entry'
@@ -5,17 +7,17 @@ import {useRead} from './hooks/useRead'
 import type {Mandante} from './lib/mandanti'
 import './panoramica.css'
 
-type Props={mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean)=>void}
+type Props={mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean,bozzaId?:string)=>void}
 type Draft={id:string;numero:number;cliente_nome:string;data_ordine:string;imponibile:number|string}
 type Anno={anno:number;al:string;intero:boolean;numero:number;ordinato:Importo;medio:Importo;pezzi:Importo;unitario:Importo;altre_um:boolean;incomplete:boolean}
 type Totali={
  oggi:string;dal:string;al:string;prima_dal:string;prima_al:string;valuta:string;valute:string[]
  ordini:boolean;ordinato:string|null;precedente:string|null;numero:number;numero_prec:number
- archivio:number;attivi:number;ultimo:string|null;anni:Anno[]
+ attesa:number;valore_attesa:Importo;archivio:number;attivi:number;ultimo:string|null;anni:Anno[]
 }
 type Cliente={
  id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:number|null
- precedente:number|null;ultimo:string|null;medio:number|null;prezzi:{um:string;prezzo:number}[]
+ precedente:number|null;ultimo:string|null;medio:number|null;incomplete:boolean;prezzi:{um:string;prezzo:number}[]
 }
 type Report=Totali&{logo?:string|null;bozze?:number;totale:number;dati:Cliente[]}
 type Importo=number|string|null
@@ -49,7 +51,8 @@ function Quadro({d}:{d:Totali}){
   </div>
   <div className="ap-fonti">
    {d.ultimo&&<b>Ultimo ordine caricato del periodo il {dateIt(d.ultimo)}. </b>}
-   Importi al netto degli sconti, IVA esclusa. Bozze escluse.
+   Importi al netto degli sconti, IVA esclusa. Bozze escluse. La data dell’ultimo ordine non certifica la completezza dell’archivio.
+   {d.attesa>0&&<b> Da inoltrare · {d.attesa} {d.attesa===1?'ordine':'ordini'} già nel totale per {importo(d.valore_attesa,d.valuta)}, separati dallo storico vendite.</b>}
    {d.archivio>0&&<> Sono inclusi {intero(d.archivio)} ordini storici con stato da verificare nei due periodi.</>}
   </div>
   <div className="ap-panel-head"><h2>Confronto annuale</h2><div className="ap-actions">
@@ -57,7 +60,7 @@ function Quadro({d}:{d:Totali}){
     aria-pressed={completi===v} onClick={()=>cambia(v)}>{v?'Anni interi':'Pari periodo'}</button>)}
   </div></div>
   <div className="ap-scroll"><table className="ap-table ap-anni" aria-label="Confronto annuale degli ordini">
-   <thead><tr><th>Periodo</th><th>Ordinato netto</th><th>Ordini</th><th>Ordine medio</th><th>Pezzi ordinati</th><th>Prezzo medio per pezzo</th></tr></thead>
+   <thead><tr><th>Periodo</th><th>Ordinato netto</th><th>Ordini</th><th>Ordine medio</th><th>Pezzi ordinati</th><th>Netto medio di riga per pezzo</th></tr></thead>
    <tbody>{anni.map(a=>{
     const prec=anni.find(b=>b.anno===a.anno-1)
     return <tr key={a.anno}><td><b>{a.anno}</b><small className="ap-muted block">{completi?'Intero anno':'al '+dateIt(a.al).slice(0,5)}</small></td>
@@ -67,9 +70,9 @@ function Quadro({d}:{d:Totali}){
      </td>)}</tr>
    })}</tbody>
   </table></div>
-  <div className="ap-fonti">Variazioni rispetto allo stesso periodo dell’anno precedente. L’ordine medio è l’ordinato diviso per il numero di ordini. Il prezzo medio per pezzo è il totale netto delle righe in pezzi diviso per i pezzi ordinati.
+  <div className="ap-fonti">Variazioni rispetto allo stesso periodo dell’anno precedente. L’ordine medio è l’ordinato diviso per il numero di ordini. La media per pezzo divide il totale netto delle righe in pezzi per la quantità, prima dello sconto di testata.
    {anni.some(a=>a.altre_um)&&' Le altre unità di misura sono escluse dal conteggio e dalla media per pezzo.'}
-   {anni.some(a=>a.incomplete)&&' Dove mancano righe di dettaglio, pezzi e prezzo medio non sono disponibili.'}
+   {anni.some(a=>a.incomplete)&&' Dove il dettaglio manca o risulta incoerente, pezzi e prezzo medio non sono disponibili.'}
   </div>
  </div>
 }
@@ -84,12 +87,12 @@ function Bozze({mandante,request,onNavigate,totale}:Props&{totale?:number}){
    !data.dati.length?<div className="ap-empty">Nessuna bozza salvata</div>:
    <div className="ap-scroll"><table className="ap-table">
     <thead><tr><th>Ultime bozze</th><th>Cliente</th><th>Data</th><th className="ap-num">Imponibile</th></tr></thead>
-    <tbody>{data.dati.map(b=><tr key={b.id}><td><span className="ap-tag">B-{b.numero}</span></td><td>{b.cliente_nome}</td><td>{dateIt(b.data_ordine)}</td><td className="ap-num">{money(b.imponibile)}</td></tr>)}</tbody>
+    <tbody>{data.dati.map(b=><tr key={b.id}><td><button className="ap-text-btn" onClick={()=>onNavigate('bozze',false,b.id)}>B-{b.numero}</button></td><td>{b.cliente_nome}</td><td>{dateIt(b.data_ordine)}</td><td className="ap-num">{money(b.imponibile)}</td></tr>)}</tbody>
    </table></div>}
  </div>
 }
 
-function Tabella({r,offset,pagina,limit}:{r:Report;offset:number;pagina:(n:number)=>void;limit:number}){
+function Tabella({r,offset,pagina,limit,apri}:{apri:(id:string)=>void;r:Report;offset:number;pagina:(n:number)=>void;limit:number}){
  const v=r.valuta
  return <section className="ap-panel">
   <div className="ap-panel-head"><h2><b>{intero(r.totale)} {r.totale===1?'cliente':'clienti'}</b></h2>
@@ -104,20 +107,20 @@ function Tabella({r,offset,pagina,limit}:{r:Report;offset:number;pagina:(n:numbe
     <table className="ap-table ap-stat-clienti" aria-label="Indicatori per cliente">
      <thead><tr><th>Cliente</th>
       {r.ordini&&<><th>Ordini</th><th>Ordinato</th><th>Pari periodo {r.prima_al.slice(0,4)}</th><th>Var. %</th></>}
-      {r.ordini&&<><th>Ordine medio</th><th>Prezzo medio</th><th>Ultimo ordine</th></>}
+      {r.ordini&&<><th>Ordine medio</th><th>Netto medio di riga</th><th>Ultimo ordine</th></>}
      </tr></thead>
      <tbody>{r.dati.map(c=><tr key={c.id}>
-      <td><strong>{c.ragione_sociale}</strong><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small></td>
+      <td><button className="ap-text-btn" onClick={()=>apri(c.id)}>{c.ragione_sociale}</button><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small></td>
       {r.ordini&&<><td>{c.numero??0}</td><td><strong>{importo(c.ordinato,v)}</strong></td><td>{importo(c.precedente,v)}</td>
        <td>{!c.numero&&Number(c.precedente)>0?<span className="ap-var neg">Fermo</span>:<Scostamento oggi={c.ordinato} prima={c.precedente}/>}</td></>}
       {r.ordini&&<><td>{importo(c.medio,v)}</td>
-       <td>{c.prezzi.length?c.prezzi.map(p=><div key={p.um}>{importo(p.prezzo,v,3)} / {p.um}</div>):'—'}</td>
+       <td>{c.incomplete?<span className="ap-warning">Dettaglio incompleto</span>:c.prezzi.length?c.prezzi.map(p=><div key={p.um}>{importo(p.prezzo,v,3)} / {p.um}</div>):'—'}</td>
        <td>{c.ultimo?dateIt(c.ultimo):'—'}</td></>}
      </tr>)}</tbody>
     </table>
    </div>}
   <div className="ap-fonti">I filtri della tabella lasciano invariati i totali della mandante. Il trattino indica un dato assente o non confrontabile.
-   {r.ordini&&' Il prezzo medio è la somma degli importi di riga divisa per le quantità, separatamente per unità di misura.'}</div>
+   {r.ordini&&' Il netto medio è calcolato prima dello sconto di testata, separatamente per unità di misura. Ultimo ordine considera tutto lo storico fino alla data selezionata.'}</div>
  </section>
 }
 
@@ -125,6 +128,7 @@ export default function Dashboard(props:Props){
  const {mandante,request,statistiche,onNavigate}=props
  const [valuta,setValuta]=useState('EUR'),[al,setAl]=useState(''),[q,cerca]=useState(''),[termine,filtra]=useState('')
  const [ordine,ordina]=useState('ordinato'),[gruppo,seleziona]=useState('tutti'),[offset,pagina]=useState(0)
+ const [scheda,apri]=useState<string>()
  const limit=30
  const params=new URLSearchParams({mandante:mandante.id,valuta})
  if(statistiche){
@@ -162,10 +166,18 @@ export default function Dashboard(props:Props){
      <option value="cliente">Ragione sociale</option>
     </select></label>
    </form>
-   {d&&<Tabella r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
+   {d&&<Tabella apri={apri} r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
     {mandante.clienti&&mandante.ordini&&<button className="ap-stat-link" onClick={()=>onNavigate('statistiche')}>
      <ChartNoAxesCombined size={25}/><span><b>Statistiche clienti</b><small>Confronta ordinato, prezzi medi e frequenza degli ordini. Individua chi non ha riordinato.</small></span><ArrowRight size={21}/></button>}
     {mandante.ordini&&<Bozze {...props} totale={d?.bozze}/>}
    </>}
+  {scheda&&<Dialog open onOpenChange={v=>{if(!v)apri(undefined)}}>
+   <DialogContent className="ap-dialog ap-dialog-wide">
+    <DialogTitle>Scheda cliente · {mandante.nome}</DialogTitle>
+    <DialogDescription>Consultazione dalle statistiche</DialogDescription>
+    <Anagrafiche tipo="clienti" mandante={mandante.id} iniziale={scheda} scrivi={false} request={request}
+     chiudi={()=>apri(undefined)} bloccaNavigazione={()=>{}}/>
+   </DialogContent>
+  </Dialog>}
  </section>
 }

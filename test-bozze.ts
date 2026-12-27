@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -47,6 +47,13 @@ try{
  await check('ordine storico 48 righe intere',calc({...data(),righe:Array.from({length:48},()=>data().righe[0])}),200)
  const p=await check<CalcoloBozza>('promozione soglia inclusa',calc(data()),200)
  assert.equal(p.righe[0].netto,75);assert.equal(p.imponibile,1470)
+ for(const [tipo,valore] of [['promo_netto',95],['promo_pct',90],['promo_pct',95]]){
+  await db.query('UPDATE agenzia.condizioni_riga SET tipo=$1,valore=$2 WHERE id=$3',[tipo,valore,id(91)])
+  const r=await check<CalcoloBozza>('promo storica non migliorativa ignorata '+valore,calc(data()),200)
+  assert.equal(r.righe[0].netto,90);assert.ok(r.righe[0].avviso)
+ }
+ await db.query("UPDATE agenzia.condizioni_riga SET tipo='promo_pct',valore=15 WHERE id=$1",[id(91)])
+ await check('totale arrotondato a zero',calc({...data('0.001',id(82)),righe:[{...data('0.001',id(82)).righe[0],sconto_manuale:'99'}]}),400)
  const hist='/api/storico-articolo?mandante='+ma+'&cliente='+id(41)+'&articolo='+id(81)
  const storico=await check<{dati:{numero:string;netto_unitario:string}[]}>('storico cliente-articolo con codice snapshot',call(hist),200)
  assert.equal(storico.dati.length,1);assert.equal(storico.dati[0].numero,'TEST-001');assert.equal(Number(storico.dati[0].netto_unitario),60)
@@ -125,6 +132,11 @@ try{
  assert.equal(stats.dati[0].medio,140);assert.deepEqual(stats.dati[0].prezzi,[{um:'kg',prezzo:20},{um:'pz',prezzo:20}])
  assert.equal(+(await check<Stat>('valute separate',call(stat+'&al=2024-02-29&valuta=USD'),200)).ordinato,700)
  assert.equal((await check<Stat>('filtri clienti in calo',call(stat+'&al=2024-02-29&gruppo=calo'),200)).totale,0)
+ const parziali=await (await call(stat+'&al=2024-03-01')).json() as {dati:{incomplete:boolean;prezzi:unknown[]}[];anni:{unitario:number|null}[]}
+ assert.equal(parziali.dati[0].incomplete,true);assert.deepEqual(parziali.dati[0].prezzi,[])
+ assert.equal(parziali.anni[0].unitario,null);ok('dettaglio mancante sopprime entrambe le medie')
+ const fermi=await(await call(stat+'&al=2025-03-01&gruppo=fermi')).json() as {dati:{ultimo:string}[]}
+ assert.equal(fermi.dati[0].ultimo,'2024-03-01');ok('cliente fermo conserva ultima data')
  await db.query("DELETE FROM agenzia.righe_ordine WHERE descrizione_snapshot='Test'")
  await db.query("DELETE FROM agenzia.ordini WHERE data_ordine<'2025-01-01'")
  await db.query("DELETE FROM agenzia.documenti_fatturazione WHERE data_documento<'2025-01-01'")
@@ -216,6 +228,11 @@ try{
  await check('prezzo crescente con la quantità',put([fisso(60),fisso(65,20)]),400)
  await check('promo più conveniente dentro la fascia',put([fasce[0]]),400)
  await check('nuove fasce',put(),200)
+ const spostate=[{...fasce[0],soglia:16},...fasce.slice(1)]
+ assert.ok(verificaFasce(spostate,100,10,[],'2026-12-27',fasce).has(16))
+ await check('rimozione prima soglia',put(fasce.slice(1),1),400)
+ await check('slittamento soglia',put(spostate,1),400)
+ await check('rimozione ultima soglia',put(fasce.slice(0,2),1),400)
  await check('aumento rispetto al prezzo salvato',put([fisso(85),...fasce.slice(1)],1),400)
  await check('conflitto aggiornamento',put(),409)
  for(const [qty,netto] of [['9',90],['10',81],['19',81],['20',61.5],['30',58],['10',81]] as const)assert.equal((await check<CalcoloBozza>('soglia '+qty,calc(data(qty)),200)).righe[0].netto,netto)
@@ -237,14 +254,18 @@ try{
  const longPdf=pdfBozza(longData,'Mandante sintetico A');assert.ok(longPdf.getNumberOfPages()>1);ok('PDF multipagina')
  if(process.env.AGENZIAPRO_PDF_TEST){const out='.tmp/pdf-connected';mkdirSync(out,{recursive:true});writeFileSync(out+'/singolo.pdf',Buffer.from(pdf.output('arraybuffer')));writeFileSync(out+'/multipagina.pdf',Buffer.from(longPdf.output('arraybuffer')))}
  const mail='/api/email?mandante='+ma
- const posta={id:id(301),cliente:id(41),ordine:{id:saved.id,revisione:1},destinatario:'demo@example.org',oggetto:'Conferma ordine',testo:'Esempio',allegati:[],confermato:true,modalita:'simulata'}
+ const posta={id:id(301),cliente:id(41),ordine:{id:saved.id,revisione:1},destinatario:'demo@example.org',oggetto:'Riepilogo ordine raccolto',testo:'Esempio',allegati:[],confermato:true,modalita:'simulata'}
  await check('anonimo non legge registro',call(mail,'GET',''),401)
  await check('altro mandante escluso',call(mail.replace(ma,mb)),403)
  await check('invio non confermato',call(mail,'POST','editor',{...posta,confermato:false}),400)
  await check('cliente estraneo',call(mail,'POST','editor',{...posta,cliente:id(42)}),404)
  await check('forzatura reale bloccata',call(mail,'POST','editor',{...posta,modalita:'reale'}),409)
- await check('simula conferma',call(mail,'POST','editor',posta),201)
+ const copiaCliente=pdfBozza(saved,'Mandante A',true).output()
+ assert.ok(copiaCliente.includes('RIEPILOGO ORDINE RACCOLTO')&&!copiaCliente.includes('CONFERMA ORDINE'))
+ await check('vecchia conferma rifiutata',call(mail,'POST','editor',{...posta,oggetto:'Conferma ordine'}),409)
+ await check('simula riepilogo',call(mail,'POST','editor',posta),201)
  await check('doppio invio bloccato',call(mail,'POST','editor',posta),409)
+ await check('stessa revisione con UUID diverso bloccata',call(mail,'POST','editor',{...posta,id:id(399)}),409)
  const doc={...posta,id:id(302),ordine:null,allegati:[{filename:'brochure.pdf',content:Buffer.from(pdf.output('arraybuffer')).toString('base64')}]}
  const repo='/api/repository?mandante='+ma
  const file=doc.allegati[0]
@@ -270,14 +291,17 @@ try{
  await check('allegato non valido',call(mail,'POST','editor',{...doc,allegati:[{filename:'falso.xlsx',content:'YWFhYWFhYWFhYQ=='}]}),400)
  await check('documentazione PDF',call(mail,'POST','editor',doc),201)
  const registro=await check<{dati:{stato:string;allegati:{nome:string}[]}[]}>('registro cliente',call(mail+'&cliente='+id(41)),200)
- assert.equal(registro.dati.length,2);assert.ok(registro.dati.every(d=>d.stato==='simulata'));assert.ok(registro.dati.some(d=>d.allegati[0].nome.startsWith('Conferma-B-')))
+ assert.equal(registro.dati.length,2);assert.ok(registro.dati.every(d=>d.stato==='simulata'));assert.ok(registro.dati.some(d=>d.allegati[0].nome.startsWith('Riepilogo-B-')))
  assert.equal((await check<{dati:unknown[]}>('registro separato',call(mail+'&cliente='+id(42)),200)).dati.length,0)
  let nSent=0
  const mock=createApi(withIdentity,async()=> 'editor',{agency:a,mandante:ma,from:'test@example.org',async send(key,message){assert.equal(message.to,posta.destinatario);assert.equal(message.attachments.length,1);nSent++;if(key===id(304))throw Error();return {stato:'accettata',ricevuta:'test'}}})
- const transport=(n:number)=>mock(new Request('https://test.invalid'+mail,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...doc,id:id(n),modalita:'reale'})}))
+ const transport=(n:number,reinvioDi?:string)=>mock(new Request('https://test.invalid'+mail,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...doc,id:id(n),reinvioDi,modalita:'reale'})}))
  assert.equal((await check<{stato:string}>('provider fittizio',transport(303),201)).stato,'accettata')
  await check('nessun secondo invio al provider',transport(303),409)
- assert.equal((await check<{stato:string}>('timeout senza reinvio',transport(304),201)).stato,'incerto');assert.equal(nSent,2)
+ assert.equal((await check<{stato:string}>('timeout dopo reinvio esplicito',transport(304,id(303)),201)).stato,'incerto');assert.equal(nSent,2)
+ await check('identico contenuto bloccato dopo timeout',transport(306),409)
+ await check('consenso superato bloccato',transport(306,id(303)),409)
+ assert.equal(nSent,2)
  const retry=await check<BozzaSalvata>('retry idempotente',save(body),201)
  assert.equal(retry.numero,saved.numero)
  const open=await check<BozzaSalvata>('lettura bozza persistita',call(url('/'+saved.id)),200)

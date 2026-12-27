@@ -197,8 +197,8 @@ function Dettaglio({
             className="ap-secondary"
             disabled={locked}
             onClick={() => {
-              if (window.confirm('Chiudere la composizione e tornare alla campagna?')) {
-                bozze.delete(keyMail)
+              if (window.confirm('Tornare alla campagna? Gli invii interrotti restano disponibili nella sessione.')) {
+                if (!bozze.get(keyMail)?.sospesi?.length && !bozze.get(keyMail)?.risultati?.length) bozze.delete(keyMail)
                 compose(undefined)
                 refresh((n) => n + 1)
               }

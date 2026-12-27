@@ -247,8 +247,9 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
           const term=url.searchParams.get('q')?.trim()??''
           if(term.length>100)return json({error:'Ricerca troppo lunga'},400)
-          const r=await db.query(`SELECT id,numero,revisione,riferimento,cliente_nome,data_ordine,imponibile
-            FROM agenzia.bozze_ordini WHERE mandante_id=$1 AND ($2='' OR ${containsName('cliente_nome')}
+          const r=await db.query(`SELECT b.id,b.numero,b.revisione,b.riferimento,b.cliente_nome,b.data_ordine,b.imponibile,
+             (SELECT max(e.revisione) FROM agenzia.invio_email e WHERE e.bozza_id=b.id AND e.mandante_id=b.mandante_id AND e.stato='accettata') AS inviata
+            FROM agenzia.bozze_ordini b WHERE b.mandante_id=$1 AND ($2='' OR ${containsName('cliente_nome')}
             OR strpos(lower(riferimento),lower($2))>0 OR strpos('b-'||numero,lower($2))>0)
             ORDER BY aggiornato_il DESC,id LIMIT $3 OFFSET $4`,[mandante,term,+limit+1,+offset])
           return json({dati:r.rows.slice(0,+limit),altre:r.rows.length>+limit})
@@ -282,7 +283,18 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             if(!result.success)return json({error:'Controlla i campi obbligatori, i limiti e il formato email.'},400)
             if(!!scheda !== (result.data.revisione!==null))return json({error:'Revisione non valida'},400)
             if(!scheda&&result.data.dati.codice_cliente)return json({error:'Il codice cliente viene assegnato automaticamente.'},400)
-            const saved=await db.query('SELECT agenzia.salva_cliente($1,$2,$3,$4::jsonb) AS id',[mandante,scheda?.[1]??null,result.data.revisione,JSON.stringify(result.data.dati)])
+            const {collega,verificaIva,dati}=result.data
+            if(scheda&&(collega||verificaIva))return json({error:'Collegamento consentito solo per una nuova scheda.'},400)
+            if(verificaIva){
+              const match=await db.query(`SELECT c.id,c.codice_cliente,c.ragione_sociale,c.citta,c.indirizzo,c.attivo,
+                 d.nome AS mandante,c.mandante_id=$2 AS locale
+                FROM agenzia.clienti_mandanti c JOIN agenzia.mandanti_correnti() d ON d.id=c.mandante_id
+                WHERE c.agenzia_id=$1 AND agenzia.iva_normalizzata(c.partita_iva)=agenzia.iva_normalizzata($3)
+                  AND agenzia.puo_leggere($1,c.mandante_id,'clienti.leggi')
+                ORDER BY locale DESC,c.attivo DESC,c.codice_cliente,c.id LIMIT 50`,[user.agenzia_id,mandante,dati.partita_iva])
+              return json({corrispondenze:match.rows})
+            }
+            const saved=await db.query('SELECT agenzia.salva_cliente($1,$2,$3,$4::jsonb) AS id',[mandante,scheda?.[1]??null,result.data.revisione,JSON.stringify({...dati,collega})])
             const created=await db.query('SELECT id,codice_cliente FROM agenzia.clienti_mandanti WHERE id=$1 AND mandante_id=$2',[saved.rows[0].id,mandante])
             return json(created.rows[0],scheda?200:201)
           }
@@ -365,6 +377,9 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)
       if(code==='P0022')return json({error:'Serve un listino valido per l’anno corrente per verificare le fasce.'},400)
       if(code==='P0023')return json({error:'Il netto deve essere positivo e inferiore al prezzo disponibile in tutta la fascia. Controlla sconti, promozioni e soglie precedenti.'},400)
+      if(code==='P0026')return json({error:'Partita IVA già associata a una scheda o collegamento cambiato. Verifica prima di salvare.'},409)
+      if(code==='P0027')return json({error:'Questa sede è già registrata. Apri la scheda esistente oppure specifica un indirizzo distinto per la nuova sede.'},409)
+      if(code==='P0025')return json({error:'Netto o imponibile nullo. Controlla quantità, prezzi e sconti.'},400)
       if(code==='P0024')return json({error:'La modifica aumenterebbe il prezzo rispetto alla fascia già salvata.'},400)
       if(code==='P0012')return json({error:'Modalità di pagamento non disponibile. Riapri l’elenco e scegli una modalità attiva.'},409)
       if(code==='23505'&&scriviDitta){

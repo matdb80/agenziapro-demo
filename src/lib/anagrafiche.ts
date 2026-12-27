@@ -38,5 +38,5 @@ export const schemaCliente = z.object({...shape,porto:z.enum(['',...tipiPorto]).
     return new Set(emails).size===emails.length
   },{message:'Indirizzo duplicato tra email principale e referenti.'})
 export const schemaSalvaCliente = z.object({
-  dati:schemaCliente, revisione:z.number().int().positive().max(2147483646).nullable(),
+  collega:z.uuid().optional(), verificaIva:z.boolean().optional(), dati:schemaCliente, revisione:z.number().int().positive().max(2147483646).nullable(),
 }).strict()

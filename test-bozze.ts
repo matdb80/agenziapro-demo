@@ -1,7 +1,7 @@
 import {daArchivio,type RigaStorica,variazione,scontoRigaStorica} from './src/lib/storico'
 import {MAX_RIGHE_BOZZA} from './src/lib/bozze'
 import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
-import {valuta,applicata,prezzo} from './src/lib/fasce'
+import {valuta,applicata,prezzo,verificaFasce} from './src/lib/fasce'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -99,8 +99,8 @@ try{
  await check('panoramica isolata per mandante',call(pan.replace(ma,mb)),403)
  await check('statistiche senza lettura clienti negate',call(stat,'GET','reader'),403)
  await check('statistiche ordinamento non valido',call(stat+'&ordine=altro'),400)
- const lettore=await check<{fatture:boolean;fatturato:null;fatturato_prec:null}>('panoramica senza fatture',call(pan,'GET','reader'),200)
- assert.equal(lettore.fatture,false);assert.equal(lettore.fatturato,null);assert.equal(lettore.fatturato_prec,null)
+ const lettore=await check<object>('panoramica solo ordini',call(pan,'GET','reader'),200)
+ assert.ok(!('fatturato' in lettore))
  await db.query(`INSERT INTO agenzia.ordini(agenzia_id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile)
  SELECT $1,$2,$3,n,d::date,s,v,x FROM (VALUES
  ('P','2023-02-28','inoltrato','EUR',100),('PO','2023-03-01','inoltrato','EUR',200),
@@ -114,10 +114,14 @@ try{
  ('AA','2023-12-31','fattura',200,true),('BB','2024-02-20','fattura',150,true),
  ('CC','2024-02-29','nota_credito',10,true),('DD','2024-02-01','nota_credito',-5,true),
  ('EE','2024-02-01','da_classificare',40,true),('FF','2024-01-01','fattura',45,false)) z(n,d,t,x,ok)`,[a,ma,id(41)])
- type Stat={totale:number;numero:number;precedente:string;ordinato:string;fatturato:string;fatturato_prec:string;prima_al:string;da_verificare:number;dati:{prezzi:{um:string;prezzo:number}[];medio:number}[]}
+ type Stat={totale:number;numero:number;precedente:string;ordinato:string;prima_al:string;anni:{anno:number;intero:boolean;ordinato:string;medio:string;pezzi:string|null;unitario:string;altre_um:boolean}[];dati:{prezzi:{um:string;prezzo:number}[];medio:number}[]}
  const stats=await check<Stat>('pari periodo bisestile, note di credito, esclusioni e prezzo per UM',call(stat+'&al=2024-02-29'),200)
  assert.equal(stats.prima_al,'2023-02-28');assert.equal(stats.numero,1);assert.equal(+stats.ordinato,140);assert.equal(+stats.precedente,100)
- assert.equal(+stats.fatturato,135);assert.equal(+stats.fatturato_prec,200);assert.equal(stats.da_verificare,2)
+ assert.ok(!JSON.stringify(stats).includes('fatturato'))
+ const [parziale,pari,chiuso]=stats.anni
+ assert.equal(parziale.anno,2024);assert.equal(Number(parziale.pezzi),6);assert.equal(+parziale.unitario,20);assert.equal(parziale.altre_um,true)
+ assert.equal(+parziale.medio,140);assert.equal(+pari.ordinato,100);assert.equal(pari.pezzi,null)
+ assert.equal(chiuso.intero,true);assert.equal(+chiuso.ordinato,300);assert.equal(+chiuso.medio,150)
  assert.equal(stats.dati[0].medio,140);assert.deepEqual(stats.dati[0].prezzi,[{um:'kg',prezzo:20},{um:'pz',prezzo:20}])
  assert.equal(+(await check<Stat>('valute separate',call(stat+'&al=2024-02-29&valuta=USD'),200)).ordinato,700)
  assert.equal((await check<Stat>('filtri clienti in calo',call(stat+'&al=2024-02-29&gruppo=calo'),200)).totale,0)
@@ -199,12 +203,28 @@ try{
  await check('fasce vietate',put(fasce,0,'limited'),403)
  await check('cliente estraneo',call(endpoint.replace(id(41),id(42))),404)
  await check('soglia ripetuta',put([fasce[0],fasce[0]]),400)
+ // Condizioni attive anche quando il test viene eseguito in un altro anno.
+ await db.query("INSERT INTO agenzia.listini_annuali SELECT agenzia_id,mandante_id,articolo_id,extract(year from current_timestamp at time zone 'Europe/Rome'),prezzo,um FROM agenzia.listini_annuali WHERE anno=2026 ON CONFLICT DO NOTHING")
+ await db.query("UPDATE agenzia.condizioni_riga SET dal='2000-01-01',al='2100-12-31' WHERE id=$1",[id(91)])
+ const fisso=(valore:number,soglia=10)=>({tipo:'netto',soglia,valore})
+ const prova=[fisso(2,30),{tipo:'extra',soglia:31,valore:22}]
+ assert.deepEqual([...verificaFasce(prova,1.45,50,[],'2026-12-27').keys()],[30])
+ assert.equal(prezzo(prova[1],1.45,50),0.566)
+ await check('prezzo superiore al netto base',put([fisso(95),fisso(60,20)]),400)
+ await check('netto uguale alla base',put([fisso(90),fisso(60,20)]),400)
+ await check('sconto peggiore del generale',put([{tipo:'sconto',soglia:10,valore:5}]),400)
+ await check('prezzo crescente con la quantità',put([fisso(60),fisso(65,20)]),400)
+ await check('promo più conveniente dentro la fascia',put([fasce[0]]),400)
  await check('nuove fasce',put(),200)
+ await check('aumento rispetto al prezzo salvato',put([fisso(85),...fasce.slice(1)],1),400)
  await check('conflitto aggiornamento',put(),409)
  for(const [qty,netto] of [['9',90],['10',81],['19',81],['20',61.5],['30',58],['10',81]] as const)assert.equal((await check<CalcoloBozza>('soglia '+qty,calc(data(qty)),200)).righe[0].netto,netto)
  assert.equal((await check<CalcoloBozza>('manuale su fascia',calc({...data(),righe:[{...data().righe[0],sconto_manuale:'55'}]}),200)).righe[0].netto,45)
  assert.equal((await check<CalcoloBozza>('altro articolo',calc(data('20',id(83))),200)).righe[0].netto,19)
+ await db.query('UPDATE agenzia.scaglioni SET fasce=$1 WHERE cliente_id=$2 AND articolo_id=$3',[JSON.stringify([fisso(200),fisso(80,20),fisso(50,31)]),id(41),id(81)])
+ for(const [q,n] of [['10',90],['20',75],['31',50]] as const)assert.equal((await check<CalcoloBozza>('fasce pregresse, miglior prezzo a '+q,calc(data(q)),200)).righe[0].netto,n)
  await check('ripristino',put([],1),200)
+ await db.query("UPDATE agenzia.condizioni_riga SET dal='2026-01-01',al='2026-12-31' WHERE id=$1",[id(91)])
  const historical=(await db.query('SELECT * FROM agenzia.ordini ORDER BY id')).rows
  const body={id:id(101),revisione:0,dati:data(),versione_calcolo:p.versione_calcolo}
  const save=(d:unknown,user='editor')=>call(url(),'POST',user,d)

@@ -212,8 +212,8 @@ function generaClienti(ditta: Ditta, chiave: string, articoli: Articolo[], quant
         dittaId: ditta.id,
         livelli,
         note: numLivelli > 1
-          ? `${numLivelli} livelli: premi crescenti al crescere del fatturato.`
-          : 'Premio standard di fatturato.',
+          ? `${numLivelli} livelli: premi crescenti al crescere dell’ordinato.`
+          : 'Premio standard sull’ordinato.',
       })
     }
     if (chance(0.65)) {

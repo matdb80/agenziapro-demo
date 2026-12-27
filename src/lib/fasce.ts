@@ -25,3 +25,34 @@ export function prezzo(f:Fascia,listino:number|undefined,sconto:number){
  const base=Math.round(listino*1000)
  return sconta(f.tipo==='extra'?sconta(base,sconto):base,f.valore)/1000
 }
+
+type Condizione={tipo:string;valore:number;soglia:number|null;dal:string|null;al:string|null}
+export function verificaFasce(fasce:Fascia[],listino:number|null|undefined,sconto:number,regole:Condizione[],giorno:string,salvate:Fascia[]=[]){
+ const problemi=new Map<number,string>()
+ let limite=prezzo({tipo:'sconto',valore:sconto,soglia:0},listino??undefined,0)
+ const euro=(n:number)=>n.toLocaleString('it-IT',{minimumFractionDigits:3})+' €'
+ for(const [i,f] of fasce.entries()){
+  if(!listino||limite==null||limite<=0){
+   problemi.set(f.soglia,'Manca un prezzo base valido per il '+giorno.slice(0,4)+'.')
+   continue
+  }
+  const fine=fasce[i+1]?.soglia??Infinity
+  for(const r of regole){
+   if(r.tipo==='minima'||(r.dal&&r.dal>giorno)||(r.al&&r.al<giorno)||(r.soglia??0)>=fine)continue
+   const valore=r.tipo==='promo_pct'?r.valore+sconto:r.valore
+   const tipo=r.tipo==='speciale_pct'?'extra':r.tipo==='promo_pct'?'sconto':'netto'
+   const n=prezzo({tipo,valore,soglia:0},listino,sconto)
+   if(n!=null&&n>0)limite=Math.min(limite,n)
+  }
+  const nuovo=prezzo(f,listino,sconto)
+  if(nuovo==null||nuovo<=0||nuovo>=limite){
+   problemi.set(f.soglia,'Il netto deve essere positivo e inferiore a '+euro(limite)+' in tutta la fascia.')
+   continue
+  }
+  const precedenti=salvate.filter(p=>p.soglia<=f.soglia).map(p=>prezzo(p,listino,sconto)??0).filter(n=>n>0)
+  const prima=Math.min(...precedenti)
+  if(nuovo>prima)problemi.set(f.soglia,'Questa modifica supera il netto già salvato di '+euro(prima)+'.')
+  limite=nuovo
+ }
+ return problemi
+}

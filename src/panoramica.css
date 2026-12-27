@@ -42,3 +42,9 @@
  .ap-stat-link{padding:13px;gap:10px}
  .ap-stat-filtri label:nth-of-type(2){flex-basis:100%}
 }
+.ap-anni{min-width:730px;font-variant-numeric:tabular-nums}
+.ap-anni :is(td,th):not(:first-child){text-align:right;white-space:nowrap}
+.ap-anni tr:first-child td{background:#f0f7fa;font-weight:650}
+.ap-anni .ap-var{margin-top:3px;font-size:11px}
+.ap-quadro .ap-panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--ap-border)}
+.ap-misure>div:first-child>div+div{margin-top:6px;color:#c3dce8}

@@ -7,14 +7,15 @@ import './panoramica.css'
 
 type Props={mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean)=>void}
 type Draft={id:string;numero:number;cliente_nome:string;data_ordine:string;imponibile:number|string}
+type Anno={anno:number;al:string;intero:boolean;numero:number;ordinato:Importo;medio:Importo;pezzi:Importo;unitario:Importo;altre_um:boolean;incomplete:boolean}
 type Totali={
  oggi:string;dal:string;al:string;prima_dal:string;prima_al:string;valuta:string;valute:string[]
- ordini:boolean;fatture:boolean;ordinato:string|null;precedente:string|null;numero:number;numero_prec:number
- archivio:number;attivi:number;ultimo:string|null;fatturato:string|null;fatturato_prec:string|null;da_verificare:number
+ ordini:boolean;ordinato:string|null;precedente:string|null;numero:number;numero_prec:number
+ archivio:number;attivi:number;ultimo:string|null;anni:Anno[]
 }
 type Cliente={
  id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:number|null
- precedente:number|null;ultimo:string|null;medio:number|null;fatturato:number|null;prezzi:{um:string;prezzo:number}[]
+ precedente:number|null;ultimo:string|null;medio:number|null;prezzi:{um:string;prezzo:number}[]
 }
 type Report=Totali&{logo?:string|null;bozze?:number;totale:number;dati:Cliente[]}
 type Importo=number|string|null
@@ -26,36 +27,49 @@ function Scostamento({oggi,prima}:{oggi:Importo;prima:Importo}){
  return <span className={'ap-var '+(delta<0?'neg':delta>0?'pos':'')}>{delta.toLocaleString('it-IT',{maximumFractionDigits:1,signDisplay:'exceptZero'})}%</span>
 }
 
-function Quadro({d,statistiche}:{d:Totali;statistiche:boolean}){
+function Quadro({d}:{d:Totali}){
+ const [completi,cambia]=useState(false)
+ if(!d.ordini)return <p className="ap-muted">Consultazione ordini non abilitata.</p>
  const anno=d.al.slice(0,4),prec=d.prima_al.slice(0,4)
- const riferimento=d.fatturato_prec
+ const chiuso=d.anni.find(a=>a.intero&&a.anno===Number(prec))
+ const anni=d.anni.filter(a=>a.intero===completi)
  return <div className="ap-panel ap-quadro">
   <div className="ap-misure">
-   {d.ordini&&<>
-    <div><h2>Ordinato · {anno}</h2><small>1 gennaio – {dateIt(d.al)}</small>
-     <strong>{importo(d.ordinato,d.valuta)}</strong>
-     <div>{intero(d.numero)} {d.numero===1?'ordine':'ordini'} · {intero(d.attivi)} {d.attivi===1?'cliente':'clienti'}</div>
-    </div>
-    <div><h2>Ordinato · {prec}</h2><small>1 gennaio – {dateIt(d.prima_al)}</small>
-     <strong>{importo(d.precedente,d.valuta)}</strong>
-     <div>{intero(d.numero_prec)} {d.numero_prec===1?'ordine':'ordini'} {Number(d.precedente)>0&&d.ordinato!=null&&<> · <Scostamento oggi={d.ordinato} prima={d.precedente}/> nel {anno}</>}</div>
-    </div>
-   </>}
-   {!d.fatture&&<div><h2>Fatturato · {prec}</h2><small>Intero anno</small><strong>Non disponibile</strong><div>Consultazione fatture non abilitata</div></div>}
-   {d.fatture&&<div><h2>Fatturato · {prec}</h2><small>Intero anno</small>
-    <strong>{riferimento==null?'Non disponibile':importo(riferimento,d.valuta)}</strong>
-    <div>{riferimento==null?'Nessun documento verificato':Number(riferimento)>0&&d.ordinato!=null?
-     'Ordinato '+anno+' pari al '+(Number(d.ordinato)*100/Number(riferimento)).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'Imponibile verificato'}</div>
-   </div>}
-   {statistiche&&d.fatture&&<div><h2>Fatturato · {anno}</h2><small>1 gennaio – {dateIt(d.al)}</small>
-    <strong>{d.fatturato==null?'Non disponibile':importo(d.fatturato,d.valuta)}</strong>
-    <div>{d.fatturato==null?'Nessun documento verificato':'Al netto delle note di credito'}</div>
-   </div>}
+   <div><h2>Ordinato {anno}</h2><small>1 gennaio – {dateIt(d.al)}</small>
+    <strong>{importo(d.ordinato,d.valuta)}</strong>
+    {Number(d.precedente)>0&&d.ordinato!=null&&<div><Scostamento oggi={d.ordinato} prima={d.precedente}/> sul pari periodo {prec}</div>}
+    <div>{intero(d.numero)} {d.numero===1?'ordine':'ordini'} · {intero(d.attivi)} {d.attivi===1?'cliente':'clienti'}</div>
+   </div>
+   <div><h2>Ordinato {prec}</h2><small>Pari periodo · 1 gennaio – {dateIt(d.prima_al)}</small>
+    <strong>{importo(d.precedente,d.valuta)}</strong><div>{intero(d.numero_prec)} {d.numero_prec===1?'ordine':'ordini'}</div>
+   </div>
+   <div><h2>Ordinato {prec}</h2><small>Intero anno · 1 gennaio – 31 dicembre</small>
+    <strong>{importo(chiuso?.ordinato??null,d.valuta)}</strong><div>{intero(chiuso?.numero??0)} {chiuso?.numero===1?'ordine':'ordini'}</div>
+   </div>
   </div>
   <div className="ap-fonti">
-   {d.ordini&&<p>{d.ultimo&&<b>Ultimo ordine del periodo {dateIt(d.ultimo)}. </b>}Bozze escluse.
-    {d.archivio>0&&<> Ordini storici con stato da verificare nei due periodi · {intero(d.archivio)}. I confronti si basano sui soli dati caricati.</>}</p>}
-   {d.fatture&&<p>Fatturato su imponibili verificati, al netto delle note di credito.{d.da_verificare>0&&' Documenti esclusi in attesa di verifica o classificazione — '+d.da_verificare+'.'}</p>}
+   {d.ultimo&&<b>Ultimo ordine caricato del periodo il {dateIt(d.ultimo)}. </b>}
+   Importi al netto degli sconti, IVA esclusa. Bozze escluse.
+   {d.archivio>0&&<> Sono inclusi {intero(d.archivio)} ordini storici con stato da verificare nei due periodi.</>}
+  </div>
+  <div className="ap-panel-head"><h2>Confronto annuale</h2><div className="ap-actions">
+   {[false,true].map(v=><button type="button" className={v===completi?'ap-primary':'ap-secondary'} key={String(v)}
+    aria-pressed={completi===v} onClick={()=>cambia(v)}>{v?'Anni interi':'Pari periodo'}</button>)}
+  </div></div>
+  <div className="ap-scroll"><table className="ap-table ap-anni" aria-label="Confronto annuale degli ordini">
+   <thead><tr><th>Periodo</th><th>Ordinato netto</th><th>Ordini</th><th>Ordine medio</th><th>Pezzi ordinati</th><th>Prezzo medio per pezzo</th></tr></thead>
+   <tbody>{anni.map(a=>{
+    const prec=anni.find(b=>b.anno===a.anno-1)
+    return <tr key={a.anno}><td><b>{a.anno}</b><small className="ap-muted block">{completi?'Intero anno':'al '+dateIt(a.al).slice(0,5)}</small></td>
+     {(['ordinato','numero','medio','pezzi','unitario'] as const).map(k=><td key={k}>
+      {a[k]==null?'—':k==='numero'||k==='pezzi'?intero(Number(a[k])):importo(a[k],d.valuta,k==='unitario'?3:2)}
+      {prec&&<div><Scostamento oggi={a[k]} prima={prec[k]}/></div>}
+     </td>)}</tr>
+   })}</tbody>
+  </table></div>
+  <div className="ap-fonti">Variazioni rispetto allo stesso periodo dell’anno precedente. L’ordine medio è l’ordinato diviso per il numero di ordini. Il prezzo medio per pezzo è il totale netto delle righe in pezzi diviso per i pezzi ordinati.
+   {anni.some(a=>a.altre_um)&&' Le altre unità di misura sono escluse dal conteggio e dalla media per pezzo.'}
+   {anni.some(a=>a.incomplete)&&' Dove mancano righe di dettaglio, pezzi e prezzo medio non sono disponibili.'}
   </div>
  </div>
 }
@@ -90,14 +104,12 @@ function Tabella({r,offset,pagina,limit}:{r:Report;offset:number;pagina:(n:numbe
     <table className="ap-table ap-stat-clienti" aria-label="Indicatori per cliente">
      <thead><tr><th>Cliente</th>
       {r.ordini&&<><th>Ordini</th><th>Ordinato</th><th>Pari periodo {r.prima_al.slice(0,4)}</th><th>Var. %</th></>}
-      {r.fatture&&<th>Fatturato</th>}
       {r.ordini&&<><th>Ordine medio</th><th>Prezzo medio</th><th>Ultimo ordine</th></>}
      </tr></thead>
      <tbody>{r.dati.map(c=><tr key={c.id}>
       <td><strong>{c.ragione_sociale}</strong><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small></td>
       {r.ordini&&<><td>{c.numero??0}</td><td><strong>{importo(c.ordinato,v)}</strong></td><td>{importo(c.precedente,v)}</td>
        <td>{!c.numero&&Number(c.precedente)>0?<span className="ap-var neg">Fermo</span>:<Scostamento oggi={c.ordinato} prima={c.precedente}/>}</td></>}
-      {r.fatture&&<td>{importo(c.fatturato,v)}</td>}
       {r.ordini&&<><td>{importo(c.medio,v)}</td>
        <td>{c.prezzi.length?c.prezzi.map(p=><div key={p.um}>{importo(p.prezzo,v,3)} / {p.um}</div>):'—'}</td>
        <td>{c.ultimo?dateIt(c.ultimo):'—'}</td></>}
@@ -112,7 +124,7 @@ function Tabella({r,offset,pagina,limit}:{r:Report;offset:number;pagina:(n:numbe
 export default function Dashboard(props:Props){
  const {mandante,request,statistiche,onNavigate}=props
  const [valuta,setValuta]=useState('EUR'),[al,setAl]=useState(''),[q,cerca]=useState(''),[termine,filtra]=useState('')
- const [ordine,ordina]=useState(mandante.ordini?'ordinato':'fatturato'),[gruppo,seleziona]=useState('tutti'),[offset,pagina]=useState(0)
+ const [ordine,ordina]=useState('ordinato'),[gruppo,seleziona]=useState('tutti'),[offset,pagina]=useState(0)
  const limit=30
  const params=new URLSearchParams({mandante:mandante.id,valuta})
  if(statistiche){
@@ -138,7 +150,7 @@ export default function Dashboard(props:Props){
     {!statistiche&&mandante.bozze&&<button className="ap-primary" onClick={()=>onNavigate('bozze',true)}><Plus size={18}/> Nuovo ordine</button>}
    </div>
   </header>
-  {d?<Quadro d={d} statistiche={statistiche}/>:error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Calcolo indicatori…</p>}
+  {d?<Quadro d={d}/>:error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Calcolo indicatori…</p>}
   {statistiche?<><form className="ap-stat-filtri" onSubmit={e=>{e.preventDefault();filtra(q.trim());pagina(0)}}>
     <label className="ap-label">Cliente<input type="search" value={q} maxLength={100} placeholder="Codice o ragione sociale" onChange={e=>{cerca(e.target.value);if(!e.target.value){filtra('');pagina(0)}}}/></label>
     <button className="ap-primary">Cerca</button>
@@ -147,12 +159,12 @@ export default function Dashboard(props:Props){
     </select></label>}
     <label className="ap-label">Ordina per<select value={ordine} onChange={e=>{ordina(e.target.value);pagina(0)}}>
      {mandante.ordini&&<><option value="ordinato">Ordinato più alto</option><option value="calo">Calo maggiore in valore</option><option value="ultimo">Ordine più recente</option><option value="frequenza">Numero di ordini</option></>}
-     {mandante.fatture&&<option value="fatturato">Fatturato più alto</option>}<option value="cliente">Ragione sociale</option>
+     <option value="cliente">Ragione sociale</option>
     </select></label>
    </form>
    {d&&<Tabella r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
-    {mandante.clienti&&(mandante.ordini||mandante.fatture)&&<button className="ap-stat-link" onClick={()=>onNavigate('statistiche')}>
-     <ChartNoAxesCombined size={25}/><span><b>Statistiche clienti</b><small>{mandante.ordini?'Confronta vendite, prezzi medi e frequenza degli ordini. Individua chi non ha riordinato.':'Consulta il fatturato verificato per cliente.'}</small></span><ArrowRight size={21}/></button>}
+    {mandante.clienti&&mandante.ordini&&<button className="ap-stat-link" onClick={()=>onNavigate('statistiche')}>
+     <ChartNoAxesCombined size={25}/><span><b>Statistiche clienti</b><small>Confronta ordinato, prezzi medi e frequenza degli ordini. Individua chi non ha riordinato.</small></span><ArrowRight size={21}/></button>}
     {mandante.ordini&&<Bozze {...props} totale={d?.bozze}/>}
    </>}
  </section>

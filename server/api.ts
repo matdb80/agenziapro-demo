@@ -363,6 +363,9 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     } catch (e) {
       const code=(e as {code?:string})?.code
       if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)
+      if(code==='P0022')return json({error:'Serve un listino valido per l’anno corrente per verificare le fasce.'},400)
+      if(code==='P0023')return json({error:'Il netto deve essere positivo e inferiore al prezzo disponibile in tutta la fascia. Controlla sconti, promozioni e soglie precedenti.'},400)
+      if(code==='P0024')return json({error:'La modifica aumenterebbe il prezzo rispetto alla fascia già salvata.'},400)
       if(code==='P0012')return json({error:'Modalità di pagamento non disponibile. Riapri l’elenco e scegli una modalità attiva.'},409)
       if(code==='23505'&&scriviDitta){
         const key=(e as {constraint?:string}).constraint

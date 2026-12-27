@@ -18,7 +18,7 @@ export async function consultaCondizioni(db:ScopedQuery,ag:unknown,m:string,para
  return r.rows[0]?.dati?json(r.rows[0].dati):json({error:'Cliente non disponibile o non attivo.'},404)
 }
 
-// Una valuta alla volta. Le testate restano separate dalle righe e dalle fatture.
+// Una valuta alla volta. Le testate restano separate dalle righe.
 // La data di confronto è calcolata in PostgreSQL anche per il 29 febbraio.
 const periodi=`WITH date_ref AS (
  SELECT $3::date AS al,date_trunc('year',$3::date)::date AS dal,
@@ -28,47 +28,64 @@ const periodi=`WITH date_ref AS (
  FROM agenzia.ordini o CROSS JOIN date_ref d
  WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4 AND o.stato IN ('inoltrato','storico_non_classificato','da_inoltrare')
  AND (o.data_ordine BETWEEN d.dal AND d.al OR o.data_ordine BETWEEN d.prima_dal AND d.prima_al)
-), doc AS MATERIALIZED (
- SELECT f.cliente_mandante_id cliente,f.data_documento>=d.dal attuale,
- CASE WHEN f.verificato AND f.natura='fattura' THEN f.imponibile
-      WHEN f.verificato AND f.natura='nota_credito' THEN -abs(f.imponibile) END netto
- FROM agenzia.documenti_fatturazione f CROSS JOIN date_ref d
- WHERE f.agenzia_id=$1 AND f.mandante_id=$2 AND f.valuta=$4 AND f.data_documento BETWEEN d.prima_dal AND d.al
 )`
+// Le righe vengono raggruppate per ordine prima di calcolare conteggi e medie.
+const serie=`WITH storico AS MATERIALIZED (
+ SELECT o.id,extract(year from o.data_ordine)::int anno,o.data_ordine,o.imponibile
+ FROM agenzia.ordini o WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4
+ AND o.stato IN ('inoltrato','storico_non_classificato','da_inoltrare') AND o.data_ordine<=$3::date
+), anni AS (
+ SELECT anno,($3::date-make_interval(years=>extract(year from $3::date)::int-anno))::date al FROM
+ (SELECT DISTINCT anno FROM storico UNION SELECT extract(year from $3::date)::int UNION SELECT extract(year from $3::date)::int-1) a
+), righe AS (
+ SELECT r.ordine_id,bool_or(NOT unita.pezzo) altri,sum(r.quantita) FILTER(WHERE unita.pezzo) pezzi,
+ sum(r.importo) FILTER(WHERE unita.pezzo) importi
+ FROM storico s JOIN agenzia.righe_ordine r ON r.ordine_id=s.id AND r.agenzia_id=$1 AND r.mandante_id=$2
+ CROSS JOIN LATERAL (SELECT coalesce(upper(btrim(r.um)) IN ('EA','PZ','PZ.','PZZ','PCS','PC','PEZZO','PEZZI'),false) pezzo) unita
+ GROUP BY r.ordine_id
+)
+SELECT a.anno,a.al::text,intero,count(s.id)::int numero,sum(s.imponibile) ordinato,
+ round(avg(s.imponibile),2) medio,coalesce(bool_or(r.altri),false) altre_um,
+ count(s.id)<>count(r.ordine_id) incomplete,
+ CASE WHEN count(s.id)=count(r.ordine_id) THEN sum(r.pezzi) END pezzi,
+ CASE WHEN count(s.id)=count(r.ordine_id) THEN round(sum(r.importi)/nullif(sum(r.pezzi),0),6) END unitario
+FROM anni a CROSS JOIN (VALUES(false),(true)) tipo(intero)
+LEFT JOIN storico s ON s.anno=a.anno AND (intero OR s.data_ordine<=a.al)
+LEFT JOIN righe r ON r.ordine_id=s.id
+WHERE NOT intero OR a.anno<extract(year from $3::date)
+GROUP BY a.anno,a.al,intero ORDER BY a.anno DESC,intero`
 const metriche=`count(*) FILTER(WHERE attuale)::int AS numero,
  sum(imponibile) FILTER(WHERE attuale) AS ordinato,
  count(*) FILTER(WHERE NOT attuale)::int AS numero_prec,
  sum(imponibile) FILTER(WHERE NOT attuale) AS precedente,
  max(data_ordine) FILTER(WHERE attuale)::text AS ultimo`
 const ordinamenti={
- ordinato:'ordinato DESC NULLS LAST',cliente:'lower(ragione_sociale)',fatturato:'fatturato DESC NULLS LAST',
+ ordinato:'ordinato DESC NULLS LAST',cliente:'lower(ragione_sociale)',
  calo:'coalesce(ordinato,0)-coalesce(precedente,0)',ultimo:'ultimo DESC NULLS LAST',frequenza:'numero DESC NULLS LAST'
 }
 const filtri=z.object({
  al:z.iso.date().optional(),valuta:z.string().regex(/^[A-Z]{3}$/).default('EUR'),
- q:z.string().trim().max(100).default(''),ordine:z.enum(['ordinato','cliente','fatturato','calo','ultimo','frequenza']).default('ordinato'),
+ q:z.string().trim().max(100).default(''),ordine:z.enum(['ordinato','cliente','calo','ultimo','frequenza']).default('ordinato'),
  gruppo:z.enum(['tutti','attivi','fermi','calo']).default('tutti')
 })
 export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSearchParams,limit:number,offset:number,clienti:boolean){
  const parse=filtri.safeParse(Object.fromEntries(params))
  if(!parse.success)return invalido()
  const {valuta,q,ordine,gruppo}=parse.data
- const info=(await db.query(`SELECT v.ordini,v.fatture,agenzia.puo_leggere($1,$2,'clienti.leggi') clienti,
+ const info=(await db.query(`SELECT v.ordini,agenzia.puo_leggere($1,$2,'clienti.leggi') clienti,
  (current_timestamp AT TIME ZONE 'Europe/Rome')::date::text oggi FROM agenzia.mandanti_correnti() v WHERE v.id=$2`,[ag,m])).rows[0]
- if(!info||clienti&&(!info.clienti||(!info.ordini&&!info.fatture)))return negato()
+ if(!info||clienti&&(!info.clienti||!info.ordini))return negato()
  const oggi=String(info.oggi),al=clienti?parse.data.al??oggi:oggi
  if(al>oggi||al<'2000-01-01')return invalido()
  const values=[ag,m,al,valuta]
- // Le policy di lettura sui documenti filtrano ogni fonte anche per i profili con un solo permesso.
+ const anni=info.ordini?(await db.query(serie,values)).rows:[]
  const riepilogo=(await db.query(periodi+`,
  tot AS (SELECT ${metriche},count(*) FILTER(WHERE stato='storico_non_classificato')::int AS archivio,
- count(DISTINCT cliente) FILTER(WHERE attuale)::int AS attivi FROM ord),
- fat AS (SELECT sum(netto) FILTER(WHERE attuale) fatturato,sum(netto) FILTER(WHERE NOT attuale) fatturato_prec,
- count(*) FILTER(WHERE netto IS NULL)::int da_verificare FROM doc)
- SELECT d.dal::text,d.prima_dal::text,d.prima_al::text,t.*,f.* FROM date_ref d CROSS JOIN tot t CROSS JOIN fat f`,values)).rows[0]
+ count(DISTINCT cliente) FILTER(WHERE attuale)::int AS attivi FROM ord)
+ SELECT d.dal::text,d.prima_dal::text,d.prima_al::text,t.* FROM date_ref d CROSS JOIN tot t`,values)).rows[0]
  const valute=await db.query(`SELECT valuta FROM agenzia.ordini WHERE agenzia_id=$1 AND mandante_id=$2 AND stato<>'bozza'
- UNION SELECT valuta FROM agenzia.documenti_fatturazione WHERE agenzia_id=$1 AND mandante_id=$2 UNION SELECT 'EUR' ORDER BY 1`,[ag,m])
- const risultato={...riepilogo,oggi,al,valuta,valute:valute.rows.map(r=>r.valuta),ordini:info.ordini,fatture:info.fatture}
+ UNION SELECT 'EUR' ORDER BY 1`,[ag,m])
+ const risultato={...riepilogo,oggi,al,valuta,valute:valute.rows.map(r=>r.valuta),ordini:info.ordini,anni}
  if(!clienti){
   const scheda=await db.query(`SELECT agenzia.logo_visibile($2) logo,
    (SELECT count(*)::int FROM agenzia.bozze_ordini WHERE agenzia_id=$1 AND mandante_id=$2) bozze`,[ag,m])
@@ -77,11 +94,11 @@ export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSe
  const dettagli=await db.query(periodi+`,
  per_cliente AS (
   SELECT cliente,${metriche},round(avg(imponibile) FILTER(WHERE attuale),2) AS medio FROM ord GROUP BY cliente
- ), fatt AS (SELECT cliente,sum(netto) FILTER(WHERE attuale) fatturato FROM doc GROUP BY cliente),
+ ),
  elenco AS MATERIALIZED (
-  SELECT c.id,c.codice_cliente,c.ragione_sociale,c.provincia,o.numero,o.ordinato,o.precedente,o.ultimo,o.medio,f.fatturato
+  SELECT c.id,c.codice_cliente,c.ragione_sociale,c.provincia,o.numero,o.ordinato,o.precedente,o.ultimo,o.medio
   FROM agenzia.clienti_mandanti c
-  LEFT JOIN per_cliente o ON o.cliente=c.id LEFT JOIN fatt f ON f.cliente=c.id
+  LEFT JOIN per_cliente o ON o.cliente=c.id
   WHERE c.agenzia_id=$1 AND c.mandante_id=$2
   AND ($5='' OR strpos(lower(c.ragione_sociale),lower($5))>0 OR strpos(lower(c.codice_cliente),lower($5))>0)
   AND ($6='tutti' OR ($6='attivi' AND o.numero>0) OR ($6='fermi' AND o.numero_prec>0 AND o.numero=0)

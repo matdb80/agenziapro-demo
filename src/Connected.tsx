@@ -91,7 +91,7 @@ export default function Connected() {
     {id:'ditte' as const,label:'Ditte mandanti',icon:Building2,allowed:true},
     {id:'bozze' as const,label:'Order entry',icon:ClipboardList,allowed:!!selected?.ordini},
     {id:'archivi' as const,label:'Ordini e fatture',icon:Archive,allowed:!!(selected?.ordini||selected?.fatture)},
-    {id:'statistiche' as const,label:'Statistiche clienti',icon:ChartNoAxesCombined,allowed:!!selected?.clienti&&!!(selected.ordini||selected.fatture)},
+    {id:'statistiche' as const,label:'Statistiche clienti',icon:ChartNoAxesCombined,allowed:!!selected?.clienti&&!!selected.ordini},
     {id:'clienti' as const,label:'Clienti',icon:Users,allowed:!!selected?.clienti},
     {id:'promo' as const,label:'Promo e volantini',icon:BadgePercent,allowed:!!(selected?.clienti&&selected?.articoli)},
     {id:'email' as const,label:'Documentazione promozionale/commerciale',icon:Mail,allowed:!!selected?.clienti},

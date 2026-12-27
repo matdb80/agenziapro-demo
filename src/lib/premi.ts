@@ -31,7 +31,7 @@ export function validaLivelliPremio(valori: readonly { obiettivo: string; percen
     const ob = Number(l.obiettivo.replace(',', '.'))
     const pct = Number(l.percentuale.replace(',', '.'))
     if (!l.obiettivo.trim() || !Number.isFinite(ob) || ob <= 0) {
-      err.push(`Livello ${i + 1}: inserisci un obiettivo fatturato maggiore di zero.`)
+      err.push(`Livello ${i + 1}: inserisci un obiettivo ordinato maggiore di zero.`)
       return
     }
     if (!l.percentuale.trim() || !Number.isFinite(pct) || pct < 0.1 || pct > 50) {
@@ -47,7 +47,7 @@ export function validaLivelliPremio(valori: readonly { obiettivo: string; percen
       err.push(`Il livello ${i + 1} ha un obiettivo minore o uguale al livello ${i}: gli obiettivi devono essere crescenti.`)
     }
     if (livelli[i].percentualePremio <= livelli[i - 1].percentualePremio) {
-      err.push(`Il livello ${i + 1} ha una percentuale minore o uguale al livello ${i}: a un fatturato maggiore deve corrispondere sempre un premio percentuale maggiore.`)
+      err.push(`Il livello ${i + 1} ha una percentuale minore o uguale al livello ${i}: a un ordinato maggiore deve corrispondere sempre un premio percentuale maggiore.`)
     }
   }
   return { err, livelli }

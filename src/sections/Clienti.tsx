@@ -76,8 +76,8 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
   }
 
   const calcolaPremio = (p: PremioFineAnno) => {
-    const fatturato = imponibileOrdiniAnnuale(cliente.id, p.dittaId, anno, db.ordini)
-    return { fatturato, ...stimaPremio(fatturato, p.livelli) }
+    const ordinato = imponibileOrdiniAnnuale(cliente.id, p.dittaId, anno, db.ordini)
+    return { ordinato, ...stimaPremio(ordinato, p.livelli) }
   }
 
   return (
@@ -108,17 +108,17 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
                 {anni.map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
             </label>
-            <p className="text-xs text-muted-foreground">Stima demo sugli ordini inoltrati, per data ordine, IVA esclusa. Le soglie configurate sono applicate all’anno selezionato; il fatturato effettivo e le condizioni storiche saranno verificati con l’archivio fatture.</p>
+            <p className="text-xs text-muted-foreground">Stima demo sugli ordini inoltrati, per data ordine, IVA esclusa. Le soglie configurate sono applicate all’anno selezionato.</p>
           </div>
         )}
         {cliente.premiFineAnno.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Nessun premio a fine anno configurato. Puoi impostare fino a 3 livelli: a un fatturato maggiore corrisponde sempre un premio percentuale maggiore.
+            Nessun premio a fine anno configurato. Puoi impostare fino a 3 livelli: a un ordinato maggiore corrisponde sempre un premio percentuale maggiore.
           </p>
         ) : (
           <div className="space-y-3">
             {cliente.premiFineAnno.map((p) => {
-              const { fatturato, livelloAttivo, premioMaturato, prossimoLivello } = calcolaPremio(p)
+              const { ordinato, livelloAttivo, premioMaturato, prossimoLivello } = calcolaPremio(p)
               return (
                 <div key={p.id} className="rounded-lg border border-border bg-card p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -140,14 +140,14 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
                     <thead>
                       <tr>
                         <th>Livello</th>
-                        <th>Obiettivo fatturato</th>
+                        <th>Obiettivo ordinato</th>
                         <th>% premio</th>
                         <th>Stato</th>
                       </tr>
                     </thead>
                     <tbody>
                       {p.livelli.map((l, i) => {
-                        const raggiunto = fatturato >= l.obiettivoFatturato
+                        const raggiunto = ordinato >= l.obiettivoFatturato
                         return (
                           <tr key={i}>
                             <td className="font-semibold">{i + 1}</td>
@@ -169,7 +169,7 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
                   <div className="mt-3 grid grid-cols-1 gap-2 rounded-md bg-muted p-3 text-sm sm:grid-cols-3">
                     <div>
                       <p className="text-xs text-muted-foreground">Imponibile ordini {anno}</p>
-                      <p className="font-bold text-primary">{fmtValuta(fatturato)}</p>
+                      <p className="font-bold text-primary">{fmtValuta(ordinato)}</p>
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">Livello attivo</p>
@@ -185,7 +185,7 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
                   {prossimoLivello && (
                     <p className="mt-2 text-xs text-muted-foreground">
                       Prossimo livello: {fmtValuta(prossimoLivello.obiettivoFatturato)} ({prossimoLivello.percentualePremio}%) —
-                      mancano {fmtValuta(prossimoLivello.obiettivoFatturato - fatturato)}.
+                      mancano {fmtValuta(prossimoLivello.obiettivoFatturato - ordinato)}.
                     </p>
                   )}
                 </div>
@@ -210,7 +210,7 @@ function PremiFineAnnoCliente({ cliente }: { cliente: Cliente }) {
           <div>
             <p className="mb-2 text-sm font-semibold">Livelli del premio</p>
             <p className="mb-3 text-xs text-muted-foreground">
-              Definisci fino a 3 livelli. A un fatturato maggiore deve corrispondere sempre una percentuale premio maggiore.
+              Definisci fino a 3 livelli. A un ordinato maggiore deve corrispondere sempre una percentuale premio maggiore.
             </p>
             <div className="space-y-3">
               {pfLivelli.map((l, i) => (

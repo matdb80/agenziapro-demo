@@ -18,7 +18,7 @@ import type {Cliente as SchedaCliente} from './lib/anagrafiche'
 import {ArticleHistory,ArticlePrices,CustomerActivity,CustomerArticleSales} from './components/CommercialLookup'
 export type Origine={righeOriginali?:string[];riordino?:boolean;id:string;numero:string;imponibile:string;client:LookupItem;names:Record<string,LookupItem>;dati:DatiBozza;snapshot?:BozzaSalvata}
 type Props={iniziale?:string;origine?:Origine;torna?:()=>void;mandante:string;nomeMandante:string;scrivi:boolean;manuale:boolean;request:<T>(path:string,init?:RequestInit)=>Promise<T>;bloccaNavigazione:(locked:boolean)=>void;nuovo?:boolean}
-type Elenco={n_originali:number;inviata:number|null;id:string;numero:number;revisione:number;cliente_nome:string;riferimento:string;data_ordine:string;imponibile:number|string}
+type Elenco={data_consegna?:string|null;n_originali:number;inviata:number|null;id:string;numero:number;revisione:number;cliente_nome:string;riferimento:string;data_ordine:string;imponibile:number|string}
 type Editor={ordine_originale?:string|null;id:string;numero?:number;rev:number;dati:DatiBozza}
 const sortOptions=[
  {key:'1',by:'famiglia',label:'Famiglia',hint:'Le righe senza famiglia restano in fondo.'},
@@ -27,7 +27,7 @@ const sortOptions=[
 ] as const
 type SortOption=typeof sortOptions[number]
 type Modal='sort'|'email'|'review'|'conditions'|'help'|'sales'|'history'|'customer'|'article'|'find'|'remove'|'discard'|'listini'|'activity'
-const campi=[['tipo_ordine','Tipo ordine',80],['consegna','Consegna',160],['destinatario','Destinatario diverso',250],['indirizzo_destinazione','Indirizzo destinazione diversa',300],['note','Note ordine',2000]] as const
+const campi=[['tipo_ordine','Tipo ordine',80],['consegna','Indicazioni di consegna · anche sul PDF cliente',160],['destinatario','Destinatario diverso',250],['indirizzo_destinazione','Indirizzo destinazione diversa',300],['note','Note ordine',2000]] as const
 const post=(body:unknown):RequestInit=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 const errmsg=(e:unknown)=>e instanceof Error?e.message:'Operazione non riuscita'
 const newEditor=():Editor=>({id:crypto.randomUUID(),rev:0,dati:nuovaBozza()})
@@ -61,6 +61,7 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
  const [modal,setModal]=useState<Modal|null>(null),[detail,setDetail]=useState<SchedaCliente|null>(null),[modalError,setModalError]=useState(''),[modalBusy,setModalBusy]=useState(false)
  const destinazione=useRef<number|null>(null)
  const [trovata,evidenzia]=useState<RigaBozza|null>(null)
+ const dataConsegna=useRef<HTMLInputElement>(null)
  const customerRef=useRef<HTMLInputElement>(null),articleRef=useRef<HTMLInputElement>(null),refRef=useRef<HTMLInputElement>(null),workRef=useRef<HTMLElement>(null)
  const qtyRefs=useRef<(HTMLInputElement|null)[]>([]),focusReturn=useRef<HTMLElement|null>(null),loadSeq=useRef(0),actionLock=useRef(false),calcSeq=useRef(0),modalSeq=useRef(0)
  const q='?mandante='+encodeURIComponent(mandante),d=editor?.dati,key=d?fingerprint(d):''
@@ -141,6 +142,11 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
   nota:'Il salvataggio prevede il controllo della bozza. Nessun ordine sarà inoltrato.',salva:esci=>{if(saved)esci();else void review(esci)}}:null)
  async function review(esci?:()=>void){
    if(!editor||!scrivi||actionLock.current)return
+   if(dataConsegna.current&&!dataConsegna.current.validity.valid){
+     setError('Completa la data indicativa di consegna oppure lascia vuoto il campo.')
+     dataConsegna.current.focus()
+     return
+   }
    const v=schemaBozza.safeParse(editor.dati);if(!v.success){setError('Seleziona cliente e almeno una riga con quantità valida. Controlla data, listino e sconti.');if(!editor.dati.cliente_id)customerRef.current?.focus();else if(!editor.dati.righe.length)focusArticle();return}
    actionLock.current=true;calcSeq.current++;setBusy(true);setError('');setPriceError('');setPreview(null)
    try{const value=await request<CalcoloBozza>('/api/bozze/calcola'+q,post(v.data));setPreview({key,value});afterSave.current=esci;openModal('review')}catch(e){setError(errmsg(e))}finally{setBusy(false);actionLock.current=false}
@@ -246,7 +252,7 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
  {!editor?<><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Order entry</div><h1>Ordini in preparazione</h1><p>Riprendi una bozza o acquisisci un nuovo ordine.</p></div></div>
  <div className="ap-panel"><div className="ap-panel-head"><div className="ap-input-group ap-list-search"><Search size={17}/><input aria-label="Cerca nelle bozze" data-f2="focus" readOnly={busy} maxLength={100} placeholder="Cliente, riferimento o numero…" value={listFilter} onChange={e=>setListFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"||e.key==="F2"){e.preventDefault();e.stopPropagation();if(!e.repeat)void elenco()}}}/><kbd>F2</kbd></div><button className="ap-secondary" disabled={busy} onClick={()=>void elenco()}><RefreshCw size={16}/> Aggiorna</button></div>
  {pages}
- <div className="ap-scroll"><table className="ap-table"><thead><tr>{['Bozza','Cliente','Riferimento','Data','Imponibile','Rev.',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{lista.map(b=><tr key={b.id} className="ap-click" onClick={()=>{if(!busy)void apri(b.id)}}><td><span className="ap-tag">B-{b.numero}</span><Promemoria disabled={busy} origine={{tipo:'bozza',id:b.id,revisione:b.revisione}} label={'bozza B-'+b.numero}/>{b.n_originali>0&&<small className="block ap-muted">Originali: {b.n_originali}</small>}</td><td className="font-semibold">{b.cliente_nome}</td><td>{b.riferimento||'—'}</td><td>{dateIt(b.data_ordine)}</td><td className="ap-num">{money(b.imponibile)}</td><td>{b.revisione}<small className="block ap-muted">{b.inviata?'Riepilogo inviato · Rev. '+b.inviata+(b.inviata<b.revisione?' · Nuova revisione da comunicare':''):'Nessun invio visibile'}</small></td><td><button className="ap-secondary" disabled={busy} onClick={e=>{e.stopPropagation();void apri(b.id)}}>Apri <ChevronRight size={15}/></button></td></tr>)}</tbody></table></div>
+ <div className="ap-scroll"><table className="ap-table"><thead><tr>{['Bozza','Cliente','Riferimento','Data ordine','Consegna indicativa','Imponibile','Rev.',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{lista.map(b=><tr key={b.id} className="ap-click" onClick={()=>{if(!busy)void apri(b.id)}}><td><span className="ap-tag">B-{b.numero}</span><Promemoria disabled={busy} origine={{tipo:'bozza',id:b.id,revisione:b.revisione}} label={'bozza B-'+b.numero}/>{b.n_originali>0&&<small className="block ap-muted">Originali: {b.n_originali}</small>}</td><td className="font-semibold">{b.cliente_nome}</td><td>{b.riferimento||'—'}</td><td>{dateIt(b.data_ordine)}</td><td>{b.data_consegna?<time dateTime={b.data_consegna}>{dateIt(b.data_consegna)}</time>:'—'}</td><td className="ap-num">{money(b.imponibile)}</td><td>{b.revisione}<small className="block ap-muted">{b.inviata?'Riepilogo inviato · Rev. '+b.inviata+(b.inviata<b.revisione?' · Nuova revisione da comunicare':''):'Nessun invio visibile'}</small></td><td><button className="ap-secondary" disabled={busy} onClick={e=>{e.stopPropagation();void apri(b.id)}}>Apri <ChevronRight size={15}/></button></td></tr>)}</tbody></table></div>
  {!lista.length&&<div className="ap-empty"><FileText size={32}/><strong>{!loaded?'Caricamento bozze…':listFilter?'Nessuna bozza corrispondente':'Nessuna bozza in questa pagina'}</strong></div>}
  {pages}</div>
  </>:d&&<><div className="ap-page-heading"><div><button className="ap-back" onClick={cancel} disabled={busy}><ArrowLeft size={16}/> {origine?'Torna all’archivio':'Tutte le bozze'}</button><h1>{origine?(origine.riordino?'Riordino da ':'Modifica ordine ')+origine.numero+(editor.numero?' · B-'+editor.numero:''):editor.numero?'Bozza B-'+editor.numero:'Nuovo ordine'} <span className={'ap-tag '+(saved?'ap-tag-green':'')}>{saved?'Salvata · Rev. '+editor.rev:'In preparazione'}</span><Promemoria disabled={busy} origine={fonte??(originale?{tipo:'ordine',id:originale.id}:undefined)} label={fonte?'bozza B-'+editor.numero:'ordine '+(originale?.numero??'')}/></h1><p>{nomeMandante} · documento di collaudo</p>{origine&&<p className="ap-warning">Originale invariato ({money(origine.imponibile)}). {origine.riordino?'Nuova bozza indipendente. Verifica prezzi, unità di misura e condizioni attuali prima di salvare.':'Le modifiche vengono salvate in una bozza collegata, con prezzi ricalcolati sul listino selezionato.'}</p>}</div>{actions}</div>
@@ -256,7 +262,24 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
  <label className="ap-label">Riferimento cliente<input ref={refRef} maxLength={120} value={d.riferimento} onChange={e=>cambia({...d,riferimento:e.target.value})} placeholder="Facoltativo"/></label>
  <label className="ap-label">Data ordine *<input type="date" value={d.data_ordine} onChange={e=>cambia({...d,data_ordine:e.target.value})}/></label>
  <label className="ap-label">Listino *<input type="number" min={2000} max={2100} value={d.anno_listino||''} onChange={e=>cambia({...d,anno_listino:Number(e.target.value)})}/></label>
- <button className="ap-secondary ap-more" type="button" onClick={()=>setExtra(!extra)}><SlidersHorizontal size={16}/> {extra?'Nascondi dettagli':'Consegna e note'}</button>
+ <div className="ap-data-consegna">
+  <div className="ap-data-campo">
+   <label className="ap-label">Data indicativa di consegna (facoltativa)
+    <input type="date" ref={dataConsegna} aria-describedby="ap-data-uso" max="9999-12-31" value={d.data_consegna??''}
+      onChange={e=>cambia({...d,data_consegna:e.target.value||undefined,data_consegna_cliente:undefined})}/>
+   </label>
+   {d.data_consegna&&scrivi&&<button type="button" className="ap-text-btn" aria-label="Rimuovi data di consegna"
+     onClick={()=>{cambia({...d,data_consegna:undefined,data_consegna_cliente:undefined});dataConsegna.current?.focus()}}>Rimuovi</button>}
+  </div>
+  <div className="ap-data-uso">
+   <span id="ap-data-uso">Dopo il salvataggio trovi la data in I miei promemoria → Consegne.</span>
+   {d.data_consegna&&<label><input type="checkbox" checked={!!d.data_consegna_cliente}
+     onChange={e=>cambia({...d,data_consegna_cliente:e.target.checked?true:undefined})}/>
+     Mostra la data anche nel PDF cliente</label>}
+   {d.data_consegna&&d.data_consegna<d.data_ordine&&<span role="status" className="ap-warning">La consegna indicativa precede la data dell’ordine.</span>}
+  </div>
+  <button className="ap-secondary ap-more" type="button" aria-expanded={extra} onClick={()=>setExtra(!extra)}><SlidersHorizontal size={16}/> {extra?'Nascondi dettagli':'Consegna e note'}</button>
+ </div>
  {extra&&<div className="ap-extra-fields">{campi.map(([k,label,max])=><label className={'ap-label '+(k==='note'?'ap-wide':'')} key={k}>{label}{k==='note'?<textarea rows={2} maxLength={max} value={d[k]} onChange={e=>cambia({...d,[k]:e.target.value})}/>:<input maxLength={max} value={d[k]} onChange={e=>cambia({...d,[k]:e.target.value})}/>}</label>)}</div>}
  </fieldset>
  <StoricoOriginali originali={snapshot?.originali} ordine={editor.id} mandante={mandante} request={request}/>
@@ -309,6 +332,7 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
    <div><strong>{calc.cliente.nome}</strong>
     <span>{d?.righe.length === 1 ? '1 riga' : d?.righe.length+' righe'} · {dateIt(d?.data_ordine??'')}</span></div>
    <div><span>Imponibile verificato</span><strong className="ap-review-total">{money(calc.imponibile)}</strong></div>
+   {d?.data_consegna&&<p>Consegna indicativa del <b>{dateIt(d.data_consegna)}</b> · {d.data_consegna_cliente?'Anche nel PDF cliente':'Solo uso interno'}</p>}
    {!calc.minime_rispettate&&<p className="ap-warning">Minime non rispettate. La bozza resta da completare.</p>}
  </div>
  <AllegaOriginali modulo={moduloOriginali} chiedi={editor?.rev===0} presenti={snapshot?.originali?.length??0}

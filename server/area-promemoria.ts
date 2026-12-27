@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {consegne} from './consegne'
 import type {ScopedQuery} from './api'
 
 const aggiornamento=z.strictObject({id:z.uuid(),revisione:z.int().positive().max(2147483646),completato:z.boolean()})
@@ -10,6 +11,10 @@ const filtri=z.strictObject({
 })
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
 export async function areaPromemoria(db:ScopedQuery,req:Request,url:URL,user:Record<string,unknown>){
+ if(url.searchParams.get('vista')==='consegne'){
+  if(req.method!=='GET')return json({error:'Il calendario è in sola lettura.'},405)
+  return consegne(db,url,user.agenzia_id)
+ }
  if(req.method==='PUT'){
   if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'Formato non valido.'},415)
   const b=aggiornamento.safeParse(await req.json().catch(()=>null)).data

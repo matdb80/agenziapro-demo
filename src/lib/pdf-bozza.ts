@@ -47,7 +47,9 @@ export function pdfBozza(b: BozzaSalvata, mandante: string, cliente = false) {
   doc.coppia(['Indirizzo cliente', [cl.indirizzo, [cl.cap, cl.citta, cl.provincia].filter(Boolean).join(' ')].filter(Boolean).join(', ')],
     ['Pagamento', cl.pagamento])
   doc.coppia(['Riferimento', d.riferimento], ['Tipo ordine', d.tipo_ordine])
-  doc.coppia(['Consegna', d.consegna], ['Listino', d.anno_listino + '  ·  EUR'])
+  const data = d.data_consegna && (!cliente || d.data_consegna_cliente) ? dateIt(d.data_consegna) : ''
+  doc.coppia([data ? 'Consegna indicativa' : 'Consegna', [data, d.consegna].filter(Boolean).join('\n')],
+    ['Listino', d.anno_listino + '  ·  EUR'])
   doc.coppia(['Destinatario', d.destinatario], ['Destinazione', d.indirizzo_destinazione])
   doc.y += 2
   doc.tabella(colonne, c.righe.map(r => [

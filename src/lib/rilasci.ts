@@ -10,7 +10,16 @@ export type Rilascio = {
 // le revisioni effettivamente pubblicate sul collaudo connesso, in ordine inverso.
 export const rilasci: Rilascio[] = [
   {
-    numero: 33, data: '2026-12-27', codice: '',
+    numero: 34, data: '2026-12-27', codice: '',
+    titolo: 'Consegne indicative e promemoria',
+    note: [
+      'In Order entry puoi inserire una data indicativa di consegna. È facoltativa e lascia intatte le indicazioni di consegna in testo libero.',
+      'In I miei promemoria apri Consegne per consultare le date delle bozze salvate, filtrare per cliente, periodo o mandante e riaprire l’ordine. La campanella riprende la data senza inviare nulla in automatico.',
+      'La data compare nel PDF interno. Attiva “Mostra la data anche nel PDF cliente” per includerla nel riepilogo. Se cambi la data, devi selezionare di nuovo la casella.',
+    ],
+  },
+  {
+    numero: 33, data: '2026-12-27', codice: '3ce40ce',
     titolo: 'PDF Agenda e note di rilascio',
     note: [
       'Da Order entry scarica la bozza interna o il riepilogo cliente. In Ordini e fatture apri Righe per il PDF dell’ordine storico.',

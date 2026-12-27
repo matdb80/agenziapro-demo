@@ -324,3 +324,15 @@
  .ap-cond td:nth-child(2)::before,.ap-cond td:nth-child(3)::before{content:"Listino";display:block;color:var(--ap-muted);font-size:12px}
  .ap-cond td:nth-child(3)::before{content:"Netto base"}
 }
+
+/* La data resta visibile anche con i dettagli dell'ordine chiusi. */
+.ap-data-consegna{grid-column:1/-1;display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;min-width:0}
+.ap-data-campo{display:flex;align-items:end;gap:8px;flex-wrap:wrap;max-width:100%}
+.ap-data-campo .ap-label{flex:1 1 184px}
+.ap-data-campo .ap-label input{min-width:0;max-width:100%}
+.ap-data-campo .ap-text-btn{min-height:40px;font-size:13px}
+.ap-data-uso{flex:1 1 220px;display:grid;gap:5px;font-size:13px;color:#536478}
+.ap-data-uso label{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--at-testo,#492037);cursor:pointer}
+.ap-shell .ap-data-uso input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--at-forte,#90234f);padding:0}
+.ap-data-consegna .ap-more{align-self:end}
+@media(max-width:630px){.ap-data-campo,.ap-data-uso{width:100%;flex-basis:100%}.ap-data-consegna{gap:9px}}

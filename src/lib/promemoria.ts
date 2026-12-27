@@ -20,3 +20,12 @@ export type VocePromemoria={
  precedente:string|null
 }
 export type ElencoPromemoria={tutti:number;aperti:number;dati:VocePromemoria[]}
+
+export const periodiConsegna = ['tutte', 'passate', 'oggi', 'prossime', 'future'] as const
+export type PeriodoConsegna = typeof periodiConsegna[number]
+export type Consegna = {
+ id:string; numero:number; revisione:number; cliente_nome:string; riferimento:string
+ mandante:string; mandante_id:string; originale:string|null; data_consegna:string; data_ordine:string
+ periodo:Exclude<PeriodoConsegna,'tutte'>
+}
+export type CalendarioConsegne = Record<PeriodoConsegna,number> & {dati:Consegna[]; data_oggi:string}

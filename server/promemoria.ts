@@ -3,6 +3,7 @@ import {z} from 'zod'
 import {originePromemoria,type OriginePromemoria,type AnteprimaPromemoria} from '../src/lib/promemoria'
 import type {ScopedQuery,WithIdentity} from './api'
 import {canalePer,consegna,type Channel} from './mail'
+import {dateIt} from '../src/lib/order-entry'
 
 const invio=z.strictObject({
  id:z.uuid(),destinatario:z.uuid(),cliente:z.string().trim().min(1).max(400).regex(/^[^\r\n]+$/),
@@ -27,7 +28,7 @@ async function leggi(db:ScopedQuery,m:string,o:OriginePromemoria):Promise<Fonte|
  const bozza=o.tipo==='bozza'
  const pos=bozza?o.posizione:null
  const r=bozza?(await db.query(`SELECT b.numero,b.cliente_nome AS cliente,b.riferimento,
-   to_char(b.data_ordine,'DD/MM/YYYY') AS data,ord.numero AS originale,
+   to_char(b.data_ordine,'DD/MM/YYYY') AS data,ord.numero AS originale,rev.dati->>'data_consegna' AS data_consegna,
    rev.calcolo->'righe'->($4::integer-1) AS riga
   FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza rev ON rev.bozza_id=b.id AND rev.revisione=b.revisione
   LEFT JOIN agenzia.ordini ord ON ord.id=b.id AND ord.mandante_id=b.mandante_id
@@ -42,6 +43,7 @@ async function leggi(db:ScopedQuery,m:string,o:OriginePromemoria):Promise<Fonte|
  const riferimenti=[(bozza?'Bozza B-'+r.numero+' · rev. '+o.revisione:'Ordine '+line(r.numero))+' del '+r.data]
  if(r.originale)riferimenti.push('Ordine originale '+line(r.originale))
  if(r.riferimento)riferimenti.push('Rif. cliente '+line(r.riferimento))
+ if(r.data_consegna)riferimenti.push('Consegna indicativa del '+dateIt(line(r.data_consegna)))
  if(pos||o.tipo==='riga'){
   const item=bozza?r.riga as Record<string,unknown>:r
   if(!item)return null

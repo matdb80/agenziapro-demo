@@ -68,6 +68,11 @@ const interna = pdfBozza(bozza, nome)
 const esterna = pdfBozza(bozza, nome, true)
 assert.ok(interna.output().includes('Verificare con il magazzino'))
 assert.ok(!esterna.output().includes('Verificare con il magazzino'))
+const indicativa = { ...bozza, dati: { ...bozza.dati, data_consegna:'2027-01-15', consegna:'Concordare lo scarico' } }
+assert.ok(pdfBozza(indicativa, nome).output().includes('15/01/2027'))
+assert.ok(!pdfBozza(indicativa, nome, true).output().includes('15/01/2027'))
+assert.ok(pdfBozza(indicativa, nome, true).output().includes('Concordare lo scarico'))
+assert.ok(pdfBozza({...indicativa, dati:{...indicativa.dati, data_consegna_cliente:true}}, nome, true).output().includes('15/01/2027'))
 const lunga = pdfBozza({ ...bozza, calcolo: { ...bozza.calcolo, righe: Array.from({length: 50}, (_, i) =>
   ({...articoli[0], codice: 'COD-' + (i + 1), descrizione: 'Finitura di prova '.repeat(5) + 'FINE-' + (i + 1) })) } }, nome)
 assert.ok(lunga.getNumberOfPages() > 2)

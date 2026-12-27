@@ -870,5 +870,78 @@ try{
   assert.equal(scaricato.content===grande.content,true)
   await check('richiesta oltre il limite bloccata prima della scrittura',save({...bozza,id:id(8604),originali:[grande,grande]}),413)
  }
+ {
+  type Calendario=import('./src/lib/promemoria').CalendarioConsegne
+  type Anteprima=import('./src/lib/promemoria').AnteprimaPromemoria
+  const path='/api/miei-promemoria?vista=consegne'
+  const elenco=async (filtri='',utente='editor')=>check<Calendario>('calendario delle consegne '+filtri,call(path+filtri,'GET',utente),200)
+  const taskCount=async()=> (await db.query<{num:number}>('SELECT count(*)::int AS num FROM agenzia.promemoria')).rows[0].num
+  const n=await taskCount()
+  await check('calendario protetto',call(path,'GET',''),401)
+  await check('calendario richiede permesso clienti e ordini',call(path,'GET','reader'),403)
+  await check('calendario di altra agenzia',call(path+'&mandante='+ma,'GET','other'),403)
+  await check('mandante estranea esclusa dalle consegne',call(path+'&mandante='+mb),403)
+  await check('calendario in sola lettura',call(path,'PUT','editor',{}),405)
+  await check('periodo inesistente',call(path+'&periodo=ieri'),400)
+  const vuoto=await elenco()
+  assert.equal(vuoto.tutte,0)
+  const oggi=vuoto.data_oggi
+  const giorno=(delta:number)=>new Date(Date.parse(oggi+'T00:00:00Z')+86400000*delta).toISOString().slice(0,10)
+  const senza={...data(),consegna:'Prima mattina',note:'Nota interna riservata'}
+  const base=await check<CalcoloBozza>('consegna libera senza data',calc(senza),200)
+  for(const s of ['31/02/2027','2027-02-29','2028-04-31','2026-03-20T00:00:00Z','0000-01-01']){
+   await check('data indicativa non valida '+s,calc({...senza,data_consegna:s}),400)
+  }
+  await check('stampa cliente richiede data',calc({...senza,data_consegna_cliente:true}),400)
+  await check('data non valida rifiutata anche in salvataggio',save({id:id(9610),revisione:0,dati:{...senza,data_consegna:'2028-04-31'},versione_calcolo:base.versione_calcolo}),400)
+  const conData=async (numero:number,rev:number,data_consegna?:string,stampa=false)=>{
+   const dati={...senza,riferimento:'Spedizione D'+numero,data_consegna,data_consegna_cliente:stampa?true:undefined}
+   const c=await check<CalcoloBozza>('calcolo con indicazione di consegna',calc(dati),200)
+   assert.equal(c.imponibile,base.imponibile)
+   assert.deepEqual(c.righe,base.righe)
+   const payload={id:id(numero),revisione:rev,dati,versione_calcolo:c.versione_calcolo}
+   const b=await check<BozzaSalvata>('salvataggio con indicazione di consegna',save(payload),rev?200:201)
+   assert.equal(b.dati.data_consegna,data_consegna)
+   return b
+  }
+  const iniziale=await conData(9610,0,oggi)
+  const vecchia=await conData(9611,0,giorno(-1))
+  await conData(9612,0,giorno(7))
+  await conData(9613,0,giorno(8))
+  await conData(9614,0,giorno(1))
+  const cal=await elenco('&mandante='+ma)
+  assert.deepEqual([cal.tutte,cal.oggi,cal.passate,cal.prossime,cal.future],[5,1,1,2,1])
+  assert.deepEqual(cal.dati.map(c=>c.data_consegna),[-1,0,1,7,8].map(giorno))
+  assert.ok(!JSON.stringify(cal).includes('Nota interna riservata'))
+  assert.deepEqual((await elenco('&periodo=passate')).dati.map(c=>c.id),[vecchia.id])
+  assert.deepEqual((await elenco('&periodo=oggi')).dati.map(c=>c.id),[iniziale.id])
+  assert.deepEqual((await elenco('&periodo=prossime')).dati.map(c=>c.data_consegna),[giorno(1),giorno(7)])
+  assert.equal((await elenco('&q=spedizione%20d9610')).tutte,1)
+  assert.equal((await elenco('&q=B-'+iniziale.numero)).dati[0].id,iniziale.id)
+  assert.equal((await elenco('&offset=1')).dati.length,4)
+  assert.equal((await elenco('','other')).tutte,0)
+  const lettura=await check<BozzaSalvata>('data e note di consegna rilette',call(url('/'+iniziale.id)),200)
+  assert.equal(lettura.dati.data_consegna,oggi);assert.equal(lettura.dati.consegna,senza.consegna)
+  const bozzaLista=await check<{dati:{id:string;data_consegna:string}[]}>('data nella lista bozze',call(url()+'&q=D9610'),200)
+  assert.equal(bozzaLista.dati[0].data_consegna,oggi)
+  const prom='/api/promemoria?mandante='+ma+'&tipo=bozza&id='+iniziale.id+'&revisione='
+  const dataIt=(s:string)=>s.split('-').reverse().join('/')
+  for(const q of ['1','1&posizione=1']){
+   const p=await check<Anteprima>('data nei riferimenti del promemoria',call(prom+q),200)
+   assert.ok(p.riferimenti.includes('Consegna indicativa del '+dataIt(oggi)))
+  }
+  const aggiornata=await conData(9610,1,'2028-02-29',true)
+  const calendario=await elenco('&q=D9610')
+  assert.equal(calendario.tutte,1);assert.equal(calendario.dati[0].data_consegna,'2028-02-29')
+  assert.equal(calendario.dati[0].revisione,2)
+  await check('il vecchio promemoria richiede riapertura',call(prom+'1'),409)
+  assert.ok(pdfBozza(aggiornata,'Prova',true).output().includes('29/02/2028'))
+  const tolta=await conData(9610,2)
+  assert.equal(tolta.dati.data_consegna_cliente,undefined)
+  assert.equal((await elenco('&q=D9610')).tutte,0)
+  assert.equal((await db.query<{s:string}>("SELECT dati->>'data_consegna' s FROM agenzia.revisioni_bozza WHERE bozza_id=$1 AND revisione=1",[iniziale.id])).rows[0].s,oggi)
+  assert.equal(await taskCount(),n)
+  ok('consegne aggiornate senza duplicati, email o attività automatiche')
+ }
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

@@ -280,6 +280,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const term=url.searchParams.get('q')?.trim()??''
           if(term.length>100)return json({error:'Ricerca troppo lunga'},400)
           const r=await db.query(`SELECT b.id,b.numero,b.revisione,b.riferimento,b.cliente_nome,b.data_ordine,b.imponibile,
+             (SELECT rev.dati->>'data_consegna' FROM agenzia.revisioni_bozza rev
+              WHERE rev.bozza_id=b.id AND rev.revisione=b.revisione AND rev.mandante_id=b.mandante_id) AS data_consegna,
              (SELECT count(*)::int FROM agenzia.originali_ordine x WHERE x.bozza_id=b.id AND x.mandante_id=b.mandante_id) AS n_originali,
              (SELECT max(e.revisione) FROM agenzia.invio_email e WHERE e.bozza_id=b.id AND e.mandante_id=b.mandante_id AND e.stato='accettata') AS inviata
             FROM agenzia.bozze_ordini b WHERE b.mandante_id=$1 AND ($2='' OR ${containsName('cliente_nome')}

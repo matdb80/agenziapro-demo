@@ -46,6 +46,16 @@ export async function campagneApi(db: ScopedQuery, req: Request, url: URL, m: st
       ).rows[0].verifica,
     )
   }
+  if (url.searchParams.get('catalogo') === '1') {
+    // Anche i codici senza listino devono restare ricercabili nel modello.
+    // Il controllo della campagna verifica il listino solo sulle righe compilate.
+    const catalogo = await db.query(
+      `SELECT codice, descrizione FROM agenzia.articoli
+       WHERE agenzia_id=$1 AND mandante_id=$2 ORDER BY codice`,
+      [a, m],
+    )
+    return json({ dati: catalogo.rows })
+  }
   const id = url.searchParams.get('id')
   if (id !== null && !z.uuid().safeParse(id).success) return fail('Identificativo non valido')
   const rows = (

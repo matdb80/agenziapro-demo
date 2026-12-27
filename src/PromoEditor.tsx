@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { FileSpreadsheet, FileScan, FolderOpen, Plus, Trash2, Check } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download, FileSpreadsheet, FileScan, FolderOpen, Plus, Trash2, Check } from 'lucide-react'
 import { campagna, type Campagna, type Regola, type Verifica } from './lib/campagne'
-import { leggiExcel, modello } from './lib/promo-excel'
+import { scaricaModello } from './lib/promo-excel'
+import { leggiExcel, campiExcel, condizioni, type Foglio, type Colonne } from './lib/promo-import'
 import { daTesto } from './lib/promo-pdf'
 import { money } from './lib/order-entry'
 import { postRepo, urlRepo, type RequestApp } from './lib/documenti'
@@ -42,6 +43,93 @@ function Numero({
     />
   )
 }
+function ColonneMandante({
+  foglio,
+  disponibili,
+  annulla,
+  aggiungi,
+}: {
+  foglio: Foglio
+  disponibili: number
+  annulla: () => void
+  aggiungi: (righe: Regola[]) => void
+}) {
+  const [colonne, cambia] = useState(foglio.colonne)
+  const esito = useMemo(() => {
+    try {
+      const righe = condizioni(foglio.righe, colonne)
+      if (righe.length > disponibili) return { errore: 'Spazio residuo nella campagna per ' + disponibili + ' righe.' }
+      return { righe }
+    } catch (e) {
+      return { errore: err(e) }
+    }
+  }, [foglio, colonne, disponibili])
+  const escluse = Object.keys(foglio.intestazioni).filter((k) => !Object.values(colonne).includes(k))
+  return (
+    <div className="promo-box space-y-3">
+      <strong>Excel della mandante · Verifica le colonne</strong>
+      <p className="ap-muted">
+        Controlla gli abbinamenti. Se il file usa un solo importo per entrambi i tipi di promo, scegli le colonne Tipo e
+        Importo.
+      </p>
+      <div className="promo-mapping">
+        {(Object.keys(campiExcel) as (keyof Colonne)[]).map((k) => (
+          <label key={k} className="ap-label">
+            {campiExcel[k]}
+            <select value={colonne[k]} onChange={(e) => cambia({ ...colonne, [k]: e.target.value })}>
+              <option value="">Non usata</option>
+              {Object.entries(foglio.intestazioni).map(([col, nome]) => (
+                <option key={col} value={col}>
+                  {col} · {nome}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      {!!escluse.length && (
+        <p className="ap-muted">Colonne escluse · {escluse.map((k) => foglio.intestazioni[k]).join(', ')}</p>
+      )}
+      {esito.errore && (
+        <div role="alert" className="ap-error">
+          {esito.errore}
+        </div>
+      )}
+      {esito.righe && (
+        <div className="text-sm">
+          {!colonne.soglia && (
+            <p className="ap-warning">Nessuna soglia associata. Le promo varranno per tutte le quantità.</p>
+          )}
+          {foglio.righe.length > esito.righe.length && (
+            <p className="ap-muted">
+              Righe senza condizioni nelle colonne scelte · {foglio.righe.length - esito.righe.length}
+            </p>
+          )}
+          {esito.righe.slice(0, 3).map((r, i) => (
+            <p key={i}>
+              <strong>{r.codice}</strong> ·{' '}
+              {r.tipo === 'netto' ? money(r.valore, 3) + ' netti' : r.valore.toLocaleString('it-IT') + ' punti extra'}
+              {r.soglia ? ' da ' + r.soglia.toLocaleString('it-IT') : ' per ogni quantità'}
+            </p>
+          ))}
+          {esito.righe.length > 3 && <p>Altre {esito.righe.length - 3} righe</p>}
+        </div>
+      )}
+      <div className="ap-actions">
+        <button className="ap-primary" disabled={!esito.righe} onClick={() => esito.righe && aggiungi(esito.righe)}>
+          {esito.righe
+            ? esito.righe.length === 1
+              ? 'Aggiungi 1 riga'
+              : 'Aggiungi ' + esito.righe.length + ' righe'
+            : 'Aggiungi alla campagna'}
+        </button>
+        <button className="ap-secondary" onClick={annulla}>
+          Annulla importazione
+        </button>
+      </div>
+    </div>
+  )
+}
 export default function PromoEditor({ mandante: m, request, initial, lock, close, file }: Props) {
   const [d, set] = useState(initial),
     [check, verified] = useState<Verifica>(),
@@ -56,6 +144,7 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
     [force, ocr] = useState(false),
     [text, read] = useState('')
   const [only, issues] = useState(false)
+  const [foglio, mostraFoglio] = useState<Foglio>()
   const excel = useRef<HTMLInputElement>(null),
     pdf = useRef<HTMLInputElement>(null)
   const dirty = d !== initial || !d.revisione
@@ -126,14 +215,14 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
     }
   }
   async function validate(salva: boolean, exit?: () => void) {
-    if (busy) return
+    if (busy || foglio) return
     const v = campagna.safeParse(d)
     if (!v.success) {
       const path = v.error.issues[0]?.path
       fail(
         path?.[0] === 'righe'
           ? typeof path[1] === 'number'
-            ? 'Riga ' + (path[1] + 1) + ' · controlla codice, valore e soglia.'
+            ? 'Riga ' + (path[1] + 1) + ' · controlla codice, netto o extra e soglia.'
             : 'Aggiungi almeno un articolo.'
           : 'Controlla il nome, la validità, il listino e la provvigione (0–100%, due decimali).',
       )
@@ -161,9 +250,11 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
             if (check?.ok) void validate(true, exit)
             else void validate(false)
           },
-          nota: check?.ok
-            ? 'Il salvataggio conferma lo stato selezionato.'
-            : 'Prima del salvataggio devi controllare le righe e confermare la campagna.',
+          nota: foglio
+            ? 'Completa o annulla l’importazione Excel prima di salvare.'
+            : check?.ok
+              ? 'Il salvataggio conferma lo stato selezionato.'
+              : 'Prima del salvataggio devi controllare le righe e confermare la campagna.',
         }
       : null,
   )
@@ -258,12 +349,22 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                 <Plus size={16} />
                 Riga
               </button>
-              <button className="ap-secondary" onClick={() => excel.current?.click()}>
+              <button
+                className="ap-secondary"
+                onClick={() =>
+                  void run(async () => {
+                    note('Preparazione del catalogo…')
+                    const totale = await scaricaModello(request, m)
+                    note('Modello pronto · ' + totale.toLocaleString('it-IT') + ' articoli di ' + m.nome)
+                  })
+                }
+              >
+                <Download size={16} />
+                Scarica modello con tutti i codici
+              </button>
+              <button className="ap-secondary" disabled={!!foglio} onClick={() => excel.current?.click()}>
                 <FileSpreadsheet size={16} />
                 Importa Excel
-              </button>
-              <button className="ap-text-btn" onClick={() => modello()}>
-                Scarica modello .xlsx
               </button>
               <button className="ap-secondary" onClick={() => showScan(!scan)}>
                 <FileScan size={16} />
@@ -277,15 +378,34 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                 onChange={(e) => {
                   const f = e.target.files?.[0]
                   e.target.value = ''
-                  if (f) void run(async () => add(await leggiExcel(f)))
+                  if (f)
+                    void run(async () => {
+                      note('Lettura del file Excel…')
+                      const dati = await leggiExcel(f, m.id)
+                      note('')
+                      if (dati.modello) add(condizioni(dati.righe, dati.colonne))
+                      else mostraFoglio(dati)
+                    })
                 }}
               />
             </div>
             <p className="ap-muted">
-              Excel · Codice come testo, Listino facoltativo, Tipo promo (netto o extra), Soglia e Valore. Ogni riga si
-              aggiunge a quelle presenti. Extra indica punti percentuali da aggiungere allo sconto di riga. Lascia vuota
-              la soglia per qualsiasi quantità.
+              Nel modello .xlsx compila solo gli articoli in promo. Scrivi il <strong>netto unitario</strong> in euro
+              oppure i punti di <strong>sconto extra</strong> (5 porta il 30% al 35%). Il tipo si ricava dalla colonna.
+              In <strong>Da quantità</strong> indica il minimo incluso o lascia vuoto per tutte le quantità. Puoi
+              importare anche l’Excel della mandante e verificare le colonne.
             </p>
+            {foglio && (
+              <ColonneMandante
+                foglio={foglio}
+                disponibili={500 - d.righe.length}
+                annulla={() => mostraFoglio(undefined)}
+                aggiungi={(righe) => {
+                  add(righe)
+                  mostraFoglio(undefined)
+                }}
+              />
+            )}
             {scan && (
               <div className="promo-box space-y-2">
                 <strong>Estrai le condizioni del volantino</strong>
@@ -350,7 +470,16 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
               <table className="ap-table">
                 <thead>
                   <tr>
-                    {['#', 'Codice', 'Listino €', 'Tipo promo', 'Da quantità', 'Valore', 'Controllo', ''].map((h) => (
+                    {[
+                      '#',
+                      'Codice',
+                      'Listino €',
+                      'Tipo promo',
+                      'Da quantità',
+                      'Netto € / Extra %',
+                      'Controllo',
+                      '',
+                    ].map((h) => (
                       <th key={h}>{h}</th>
                     ))}
                   </tr>
@@ -396,7 +525,7 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
                         </td>
                         <td>
                           <Numero
-                            label={'Valore ' + n}
+                            label={(r.tipo === 'netto' ? 'Netto € ' : 'Extra % ') + n}
                             value={r.valore || null}
                             onChange={(valore) => edit(i, { valore: valore ?? 0 })}
                           />
@@ -503,10 +632,10 @@ export default function PromoEditor({ mandante: m, request, initial, lock, close
           </span>
         )}
         <div className="ap-actions">
-          <button className="ap-secondary" disabled={busy} onClick={() => void validate(false)}>
+          <button className="ap-secondary" disabled={busy || !!foglio} onClick={() => void validate(false)}>
             Controlla righe
           </button>
-          <button className="ap-primary" disabled={busy || !check?.ok} onClick={() => void validate(true)}>
+          <button className="ap-primary" disabled={busy || !!foglio || !check?.ok} onClick={() => void validate(true)}>
             <Check size={16} />
             {d.stato === 'attiva' ? 'Salva e attiva' : d.stato === 'sospesa' ? 'Salva e sospendi' : 'Salva bozza'}
           </button>

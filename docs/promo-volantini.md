@@ -5,11 +5,30 @@ Selezionare la mandante e aprire **Promo e volantini → Nuova campagna**. La co
 ## Preparare la campagna
 
 1. Compilare il nome, le date comprese e l’anno di listino da confrontare con il catalogo. Lasciare lo stato **Bozza** fino alla verifica.
-2. Aggiungere i codici dal catalogo o usare **Scarica modello .xlsx**. Compilare l’unico foglio senza formule, mantenendo le intestazioni e i codici come testo. Le importazioni aggiungono righe alla bozza, fino a 500 complessive.
+2. Scegliere i codici dal catalogo, usare **Scarica modello con tutti i codici** oppure importare l’Excel della mandante. Le importazioni aggiungono righe alla bozza, fino a 500 condizioni complessive.
 3. Per il tipo **netto** inserire il prezzo unitario. Per **extra** inserire i punti percentuali che si aggiungono allo sconto di riga. Scrivere 5 per cinque punti. Listino e soglia sono facoltativi. Una soglia vuota vale per tutte le quantità.
 4. Per aggiungere altri scaglioni usare lo stesso codice e lo stesso tipo. A quantità maggiori devono corrispondere prezzi migliori. La quantità è quella della singola riga.
 5. Con **Controlla righe** verificare codici, listini, soglie, conflitti, validità e possibili svantaggi rispetto agli sconti di riga. Una modifica richiede un nuovo controllo. Il salvataggio ripete la verifica sul server e controlla la revisione.
 6. Per rendere la campagna operativa scegliere **Attiva**, ricontrollare e premere **Salva e attiva**. La sospensione rimuove solo le condizioni di questa campagna dai nuovi calcoli. I documenti e le revisioni salvate restano invariati.
+
+## Trascrivere una promo da un PDF
+
+Scaricare il modello della mandante selezionata. Le colonne A e B contengono tutti i codici come testo e le descrizioni. Usare i filtri per trovare gli articoli. Per una promo su 20 articoli basta compilare le 20 righe interessate, anche distanti tra loro. Non occorre cancellare le altre. Il controllo recupera il prezzo di listino dall’anno della campagna.
+
+| Colonna | Cosa inserire |
+| --- | --- |
+| C · Tipo promo | Facoltativo. Se lasciato vuoto, viene dedotto dalla colonna E o F. |
+| D · Da quantità | Minimo incluso. Per esempio, 20 per una promo da 20 pezzi. Vuoto per qualsiasi quantità. |
+| E · Netto unitario € | Prezzo promozionale per unità, per esempio 7,30. Lasciare F vuota. |
+| F · Extra (punti %) | Punti da aggiungere allo sconto di riga. Scrivere 5 per passare dal 30% al 35%. Lasciare E vuota. |
+
+Con **Importa Excel** scegliere il modello compilato. Una soglia o un tipo da soli richiedono una correzione. Il messaggio indica la riga del foglio. Per un secondo scaglione copiare la riga in fondo al foglio e cambiare soglia e condizione. Il modello di un’altra mandante viene rifiutato.
+
+## Usare un Excel ricevuto dalla mandante
+
+Scegliere **Importa Excel** e controllare le colonne proposte. Correggere gli abbinamenti dai menu e verificare l’anteprima prima di aggiungere le righe. Uno sconto totale è diverso dai punti di sconto extra. Se il file riporta uno sconto totale, chiarire la condizione prima di procedere.
+
+Usare un file .xlsx fino a 10 MB con un solo foglio, intestazioni e valori senza formule, macro o collegamenti esterni. Se le intestazioni sono insolite, metterle nella prima riga. Il precedente modello resta leggibile. La sua colonna **Valore** contiene il prezzo unitario per **netto** e i punti di sconto aggiuntivi per **extra**.
 
 ## Provare l’ordine
 

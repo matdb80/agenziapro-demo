@@ -1,155 +1,161 @@
-import { strToU8, strFromU8, zipSync, unzipSync } from 'fflate'
-import type { Regola } from './campagne'
-const headers = ['Codice', 'Listino', 'Tipo promo', 'Soglia', 'Valore']
+import { strToU8, zipSync } from 'fflate'
+import type { RigaLetta } from './campagne'
+import type { RequestApp } from './documenti'
+import type { Mandante } from './mandanti'
+
+type Articolo = Pick<RigaLetta, 'codice' | 'descrizione'>
+type Ditta = Pick<Mandante, 'id' | 'nome'>
+type Cella = string | number | null
+const headers = ['Codice', 'Descrizione', 'Tipo promo', 'Da quantità', 'Netto unitario €', 'Extra (punti %)']
+const types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
 const xml = (s: string) => strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + s)
 const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-const escapeXml = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-export function modello(righe: Regola[] = []) {
-  const table = [headers, ...righe.map((r) => [r.codice, r.listino, r.tipo, r.soglia, r.valore])]
-  const rows = table
-    .map(
-      (row, i) =>
-        '<row r="' +
-        (i + 1) +
-        '">' +
-        row
-          .map((v, j) => {
-            const at = ' r="' + String.fromCharCode(65 + j) + (i + 1) + '"'
-            if (v === null) return ''
-            return typeof v === 'number'
-              ? '<c' + at + '><v>' + v + '</v></c>'
-              : '<c' +
-                  at +
-                  ' s="' +
-                  (!i ? 2 : j === 0 ? 1 : 0) +
-                  '" t="inlineStr"><is><t>' +
-                  escapeXml(v) +
-                  '</t></is></c>'
-          })
-          .join('') +
-        '</row>',
-    )
-    .join('')
-  const types = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
-  const links = 'http://schemas.openxmlformats.org/package/2006/relationships'
-  const bytes = zipSync({
-    '[Content_Types].xml': xml(
-      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' +
-        types +
-        'sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="' +
-        types +
-        'worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="' +
-        types +
-        'styles+xml"/></Types>',
-    ),
-    '_rels/.rels': xml(
-      '<Relationships xmlns="' +
-        links +
-        '"><Relationship Id="rId1" Type="' +
-        rel +
-        '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    ),
-    'xl/workbook.xml': xml(
-      '<workbook xmlns="' +
-        ns +
-        '" xmlns:r="' +
-        rel +
-        '"><sheets><sheet name="Promo" sheetId="1" r:id="rId1"/></sheets></workbook>',
-    ),
-    'xl/_rels/workbook.xml.rels': xml(
-      '<Relationships xmlns="' +
-        links +
-        '"><Relationship Id="rId1" Type="' +
-        rel +
-        '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' +
-        rel +
-        '/styles" Target="styles.xml"/></Relationships>',
-    ),
-    'xl/styles.xml': xml(
-      '<styleSheet xmlns="' +
-        ns +
-        '"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF163C67"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
-    ),
-    'xl/worksheets/sheet1.xml': xml(
-      '<worksheet xmlns="' +
-        ns +
-        '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="27" style="1" customWidth="1"/><col min="2" max="5" width="18" customWidth="1"/></cols><sheetData>' +
-        rows +
-        '</sheetData><dataValidations count="1"><dataValidation type="list" showErrorMessage="1" sqref="C2:C501"><formula1>"netto,extra"</formula1></dataValidation></dataValidations></worksheet>',
-    ),
+const escapeXml = (s: string) =>
+  s
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+
+function row(n: number, values: Cella[]) {
+  const cells = values.map((v, j) => {
+    const ref = String.fromCharCode(65 + j) + n
+    const style = n === 1 ? (j >= 2 && j <= 5 ? 3 : 2) : [1, 0, 4, 4, 5, 6, 7][j]
+    const tag = `<c r="${ref}" s="${style}"`
+    if (v === null) return tag + '/>'
+    return typeof v === 'number'
+      ? `${tag}><v>${v}</v></c>`
+      : `${tag} t="inlineStr"><is><t xml:space="preserve">${escapeXml(v)}</t></is></c>`
   })
+  return `<row r="${n}" ht="${n === 1 ? 26 : 18}" customHeight="1">${cells.join('')}</row>`
+}
+
+function styles() {
+  const fills = ['163C67', '096D60', 'F0FAF7'].map(
+    (color) =>
+      `<fill><patternFill patternType="solid"><fgColor rgb="FF${color}"/><bgColor indexed="64"/></patternFill></fill>`,
+  )
+  const formats = [
+    [0, 0, 0],
+    [49, 0, 0],
+    [0, 2, 1],
+    [0, 3, 1],
+    [0, 4, 0],
+    [164, 4, 0],
+    [165, 4, 0],
+    [164, 0, 0],
+  ]
+  const xfs = formats.map(
+    ([num, fill, font]) =>
+      `<xf numFmtId="${num}" fontId="${font}" fillId="${fill}" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>`,
+  )
+  return xml(`<styleSheet xmlns="${ns}">
+    <numFmts count="2"><numFmt numFmtId="164" formatCode="0.00#&quot; €&quot;"/><numFmt numFmtId="165" formatCode="0.00&quot; pt&quot;"/></numFmts>
+    <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts>
+    <fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.join('')}</fills>
+    <borders count="1"><border/></borders>
+    <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+    <cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>
+    <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+  </styleSheet>`)
+}
+
+function foglio(rows: string[], exportPromo: boolean) {
+  const end = Math.min(1048576, rows.length + 500)
+  const widths = [25, 46, 19, 19, 23, 22, ...(exportPromo ? [18] : [])]
+  const cols = widths.map(
+    (w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"${j === 0 ? ' style="1"' : ''}/>`,
+  )
+  return xml(`<worksheet xmlns="${ns}">
+    <sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>
+    <cols>${cols.join('')}</cols><sheetData>${rows.join('')}</sheetData>
+    <autoFilter ref="A1:${exportPromo ? 'G' : 'F'}${rows.length}"/>
+    <dataValidations count="4">
+      <dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Tipo facoltativo" prompt="Basta compilare Netto oppure Extra. Lascia in bianco le righe fuori promo." sqref="C2:C${end}"><formula1>"netto,extra"</formula1></dataValidation>
+      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Quantità minima inclusa" prompt="Esempio per i pezzi: 20 significa da 20 in su. Vuota per ogni quantità." sqref="D2:D${end}"><formula1>0</formula1></dataValidation>
+      <dataValidation type="decimal" operator="greaterThan" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Prezzo netto unitario" prompt="Scrivi 7,30 per 7,30 € a unità. Lascia vuota la colonna Extra." sqref="E2:E${end}"><formula1>0</formula1></dataValidation>
+      <dataValidation type="decimal" operator="between" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Punti di sconto aggiuntivi" prompt="Scrivi 5 per passare dal 30% al 35%. Lascia vuota la colonna Netto." sqref="F2:F${end}"><formula1>0.01</formula1><formula2>99.99</formula2></dataValidation>
+    </dataValidations></worksheet>`)
+}
+
+export function creaExcel(mandante: string, articoli: (Articolo | RigaLetta)[], exportPromo = false) {
+  if (!articoli.length) throw Error('Nessun articolo nel catalogo della mandante.')
+  if (articoli.length >= 1048576) throw Error('Il catalogo supera la capienza del foglio Excel.')
+  const rows = [row(1, exportPromo ? [...headers, 'Listino €'] : headers)]
+  articoli.forEach((a, i) => {
+    const values: Cella[] = [a.codice, a.descrizione]
+    if (exportPromo && 'tipo' in a) {
+      values.push(
+        a.tipo,
+        a.soglia,
+        a.tipo === 'netto' ? a.valore : null,
+        a.tipo === 'extra' ? a.valore : null,
+        a.listino,
+      )
+    } else values.push(null, null, null, null)
+    rows.push(row(i + 2, values))
+  })
+  const links = 'http://schemas.openxmlformats.org/package/2006/relationships'
+  return zipSync(
+    {
+      '[Content_Types].xml': xml(
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' +
+          types +
+          'sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="' +
+          types +
+          'worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="' +
+          types +
+          'styles+xml"/></Types>',
+      ),
+      '_rels/.rels': xml(
+        '<Relationships xmlns="' +
+          links +
+          '"><Relationship Id="rId1" Type="' +
+          rel +
+          '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      ),
+      'xl/workbook.xml': xml(
+        '<workbook xmlns="' +
+          ns +
+          '" xmlns:r="' +
+          rel +
+          '"><sheets><sheet name="Promo" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_AP_Mandante" hidden="1">"' +
+          escapeXml(mandante) +
+          '"</definedName></definedNames></workbook>',
+      ),
+      'xl/_rels/workbook.xml.rels': xml(
+        '<Relationships xmlns="' +
+          links +
+          '"><Relationship Id="rId1" Type="' +
+          rel +
+          '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' +
+          rel +
+          '/styles" Target="styles.xml"/></Relationships>',
+      ),
+      'xl/styles.xml': styles(),
+      'xl/worksheets/sheet1.xml': foglio(rows, exportPromo),
+    },
+    { level: 4 },
+  )
+}
+
+function scarica(bytes: Uint8Array, nome: string) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: types + 'sheet' }))
-  link.download = righe.length ? 'Articoli-promo.xlsx' : 'Modello-promo.xlsx'
+  link.download = nome + '.xlsx'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
-export async function leggiExcel(file: File): Promise<Regola[]> {
-  if (!/\.xlsx$/i.test(file.name) || file.size > 5242880) throw Error('Scegli un file .xlsx fino a 5 MB.')
-  let byte = 0,
-    sheets = 0
-  const files = unzipSync(new Uint8Array(await file.arrayBuffer()), {
-    filter: (f) => {
-      if (/vbaProject|externalLinks/i.test(f.name)) throw Error('Rimuovi macro e collegamenti esterni.')
-      if (/^xl\/worksheets\/sheet\d+\.xml$/.test(f.name)) sheets++
-      if (!['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml'].includes(f.name)) return false
-      byte += f.originalSize
-      if (byte > 8388608) throw Error('Foglio troppo grande. Usa il modello fino a 500 righe.')
-      return true
-    },
-  })
-  if (sheets !== 1 || !files['xl/worksheets/sheet1.xml'])
-    throw Error('Usa un file con un solo foglio come nel modello.')
-  const parse = (path: string) => {
-    const s = strFromU8(files[path])
-    if (/<!DOCTYPE|<!ENTITY/i.test(s)) throw Error('Formato Excel non supportato.')
-    const doc = new DOMParser().parseFromString(s, 'application/xml')
-    if (doc.querySelector('parsererror')) throw Error('File Excel non leggibile.')
-    return doc
-  }
-  const strings = files['xl/sharedStrings.xml']
-    ? Array.from(parse('xl/sharedStrings.xml').querySelectorAll('si'), (x) => x.textContent ?? '')
-    : []
-  const sheet = parse('xl/worksheets/sheet1.xml')
-  if (sheet.querySelector('f')) throw Error('Sono presenti formule. Incolla solo i valori prima di importare.')
-  const out: Regola[] = []
-  let header = false
-  for (const row of sheet.querySelectorAll('row')) {
-    const cols = ['', '', '', '', '']
-    const error = (s: string) => Error('Riga Excel ' + row.getAttribute('r') + ' · ' + s)
-    for (const cell of row.querySelectorAll('c')) {
-      const ref = cell.getAttribute('r') ?? '',
-        t = cell.getAttribute('t')
-      const v = cell.querySelector('v')?.textContent ?? ''
-      const raw = t === 's' ? strings[Number(v)] : t === 'inlineStr' ? cell.querySelector('is')?.textContent : v
-      if (!raw?.trim()) continue
-      if (!/^[A-E][0-9]+$/.test(ref) || t === 'e' || t === 'b') throw error('Controlla colonne e valori.')
-      cols[ref.charCodeAt(0) - 65] = raw.trim()
-    }
-    if (cols.every((x) => !x)) continue
-    if (!header) {
-      if (!headers.every((s, j) => s.toLowerCase() === cols[j].toLowerCase()))
-        throw error('Intestazioni previste · ' + headers.join(', '))
-      header = true
-      continue
-    }
-    const [codice, listino, tipo, soglia, valore] = cols
-    const num = (s: string) => {
-      if (!/^\d{1,7}([.,]\d{1,3})?$/.test(s) || Number(s.replace(',', '.')) <= 0)
-        throw error('Numero non valido. Usa fino a 3 decimali, senza separatori delle migliaia.')
-      return Number(s.replace(',', '.'))
-    }
-    const kind = tipo.toLowerCase()
-    if (!codice || !['netto', 'extra'].includes(kind)) throw error('Indica codice e tipo promo (netto o extra).')
-    out.push({
-      codice,
-      tipo: kind === 'netto' ? 'netto' : 'extra',
-      soglia: soglia ? num(soglia) : null,
-      listino: listino ? num(listino) : null,
-      valore: num(valore),
-    })
-  }
-  if (!out.length || out.length > 500) throw Error('Servono da 1 a 500 righe di articoli.')
-  return out
+
+export function esportaPromo(m: Ditta, righe: RigaLetta[]) {
+  scarica(creaExcel(m.id, righe, true), 'Articoli-promo')
+}
+
+export async function scaricaModello(request: RequestApp, m: Ditta) {
+  const { dati } = await request<{ dati: Articolo[] }>(
+    '/api/campagne?mandante=' + encodeURIComponent(m.id) + '&catalogo=1',
+  )
+  scarica(creaExcel(m.id, dati), 'Modello-promo-' + m.nome.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 80))
+  return dati.length
 }

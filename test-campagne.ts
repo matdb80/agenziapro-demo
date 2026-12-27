@@ -2,6 +2,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { createApi, type WithIdentity } from './server/api'
 import { nuovaBozza, type CalcoloBozza, type DatiBozza } from './src/lib/bozze'
 import type { Verifica, Report } from './src/lib/campagne'
+import { creaExcel } from './src/lib/promo-excel'
+import { condizioni, riconosci } from './src/lib/promo-import'
+import { strFromU8, unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 const db = new PGlite()
@@ -109,6 +112,84 @@ try {
   const save = (label: string, dati: unknown, azione = 'salva') => check<Verifica>(label, post(dati, azione), 200)
   await check('anonimo', call(path, 'GET', ''), 401)
   await check('nessun diritto catalogo', call(path, 'GET', 'reader'), 403)
+  const catalogo = path + '&catalogo=1'
+  await check('modello riservato', call(catalogo, 'GET', 'reader'), 403)
+  await check('modello di un’altra agenzia', call(catalogo, 'GET', 'other'), 403)
+  const modello = await check<{ dati: { codice: string; descrizione: string }[] }>(
+    'catalogo ordinato della sola mandante selezionata',
+    call(catalogo),
+    200,
+  )
+  assert.deepEqual(
+    modello.dati.map((x) => x.codice),
+    ['0001-A', '0002-A', '0003-A'],
+  )
+  assert.deepEqual(modello.dati[0], { codice: '0001-A', descrizione: 'Articolo sintetico A1' })
+  await db.query(
+    `INSERT INTO agenzia.articoli(agenzia_id,mandante_id,codice,descrizione)
+    SELECT $1,$2,'SENZA-' || i,'Prova' FROM generate_series(1,501) i`,
+    [a, ma],
+  )
+  const completo = await check<typeof modello>('catalogo oltre 500, anche senza listino', call(catalogo), 200)
+  assert.equal(completo.dati.length, 504)
+  const articoli = Array.from({ length: 9993 }, (_, i) => ({
+    codice: String(i + 1).padStart(6, '0'),
+    descrizione: 'Prova <A> & B',
+  }))
+  const file = unzipSync(creaExcel(ma, articoli))
+  const xml = strFromU8(file['xl/worksheets/sheet1.xml'])
+  assert.match(xml, /r="A2" s="1" t="inlineStr".*?>000001</)
+  assert.ok(xml.includes('Prova &lt;A&gt; &amp; B'))
+  assert.ok(xml.includes('ref="A1:F9994"') && xml.includes('>009993<'))
+  assert.ok(strFromU8(file['xl/workbook.xml']).includes(ma))
+  ok('modello filtrabile con codici come testo, descrizioni e mandante')
+  const colonne = riconosci({
+    A: 'Codice',
+    B: 'Descrizione',
+    C: 'Tipo promo',
+    D: 'Da quantità',
+    E: 'Netto unitario €',
+    F: 'Extra (punti %)',
+  })
+  const righeExcel = articoli.map((art, i) => ({
+    n: i + 2,
+    celle: { A: art.codice, B: art.descrizione, C: '', D: '', E: '', F: '' },
+  }))
+  assert.throws(() => condizioni(righeExcel, colonne), /Nessuna promo/)
+  for (let j = 0; j < 20; j++) {
+    const riga = righeExcel[Math.floor((j * 9992) / 19)]
+    if (j % 2) riga.celle.F = '5'
+    else Object.assign(riga.celle, { C: 'netto', D: '20', E: '7,30' })
+  }
+  const venti = condizioni(righeExcel, colonne)
+  assert.equal(venti.length, 20)
+  assert.deepEqual(venti[0], { codice: '000001', tipo: 'netto', soglia: 20, valore: 7.3, listino: null })
+  assert.deepEqual(venti.at(-1), { codice: '009993', tipo: 'extra', soglia: null, valore: 5, listino: null })
+  ok('solo 20 righe compilate su 9.993, soglia inclusa e tipo facoltativo')
+  const prova = (celle: Record<string, string>) => condizioni([{ n: 912, celle: { A: '0001-A', ...celle } }], colonne)
+  for (const celle of [
+    { D: '20' },
+    { C: 'netto' },
+    { E: '7', F: '5' },
+    { C: 'extra', E: '7' },
+    { F: '100' },
+    { E: '7', D: '0' },
+  ])
+    assert.throws(() => prova(celle), /Riga Excel 912/)
+  assert.throws(() => condizioni(Array(501).fill(righeExcel[0]), colonne), /500/)
+  ok('righe parziali, incoerenti e oltre il limite')
+  const originale = riconosci({ A: 'Codice', B: 'Listino', C: 'Tipo promo', D: 'Soglia', E: 'Valore' })
+  assert.deepEqual(
+    condizioni([{ n: 2, celle: { A: r.codice, B: '15,66', C: 'netto', D: '20', E: '7,30' } }], originale),
+    [r],
+  )
+  const esterno = riconosci({ A: 'Sconto extra %', B: 'Cod. articolo', C: 'Q.tà minima', D: 'Note' })
+  assert.deepEqual(condizioni([{ n: 3, celle: { A: '5%', B: '001', C: '12' } }], esterno), [
+    { codice: '001', tipo: 'extra', soglia: 12, valore: 5, listino: null },
+  ])
+  assert.throws(() => condizioni([], { ...esterno, netto: 'A' }), /un solo significato/)
+  assert.equal(riconosci({ A: 'Prezzo netto', B: 'Netto promo' }).netto, '')
+  ok('vecchio modello, intestazioni riordinate e abbinamenti ambigui')
   await check('permesso prezzo mancante', post(c, 'salva', 'limited'), 403)
   await check('mandante estranea', call(path.replace(ma, mb)), 403)
   await check('date invertite', post({ ...c, al: '2025-12-01' }), 400)
@@ -131,6 +212,13 @@ try {
   }))
     assert.equal((await save(msg, { ...c, righe })).salvata, false)
   assert.equal((await save('anteprima', c, 'verifica')).ok, true)
+  const daModello = await save(
+    'modello senza listino manuale',
+    { ...c, righe: prova({ D: '20', E: '7,30' }) },
+    'verifica',
+  )
+  assert.equal(daModello.ok, true)
+  assert.equal(daModello.controlli[0].prezzo, 15.66)
   assert.equal((await check<{ dati: unknown[] }>('nessuna scrittura parziale', call(path), 200)).dati.length, 0)
   assert.equal((await save('bozza', { ...c, stato: 'bozza' })).salvata, true)
   const prezzo = (label: string, d: DatiBozza) => check<CalcoloBozza>(label, calc(d), 200)

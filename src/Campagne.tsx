@@ -13,7 +13,7 @@ import {
   type Testata,
 } from './lib/campagne'
 import { money, dateIt } from './lib/order-entry'
-import { modello } from './lib/promo-excel'
+import { esportaPromo, scaricaModello } from './lib/promo-excel'
 import { volantino } from './lib/promo-pdf'
 import { postRepo, urlRepo, type Allegato, type RequestApp } from './lib/documenti'
 import type { Mandante } from './lib/mandanti'
@@ -240,7 +240,7 @@ function Dettaglio({
           </p>
         </div>
         <div className="ap-actions">
-          <button className="ap-secondary" onClick={() => modello(c.righe)}>
+          <button className="ap-secondary" onClick={() => esportaPromo(m, c.righe)}>
             <Download size={15} />
             Excel
           </button>
@@ -604,9 +604,23 @@ export default function Campagne(props: Props) {
               : 'Non ci sono ancora campagne per questa mandante.'}
           </p>
           {canEdit && (
-            <button className="ap-secondary mt-2" onClick={() => modello()}>
+            <button
+              className="ap-secondary mt-2"
+              disabled={busy}
+              onClick={async () => {
+                wait(true)
+                fail('')
+                try {
+                  await scaricaModello(request, m)
+                } catch (e) {
+                  fail(err(e))
+                } finally {
+                  wait(false)
+                }
+              }}
+            >
               <Download size={16} />
-              Scarica modello Excel
+              {busy ? 'Caricamento catalogo…' : 'Scarica modello Excel con tutti i codici'}
             </button>
           )}
         </div>

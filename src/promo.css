@@ -7,6 +7,17 @@
 .promo-name {
   grid-column: span 2;
 }
+.promo-mapping {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px;
+}
+.promo-mapping select {
+  width: 100%;
+}
+.ap-promo .promo-box {
+  overflow-wrap: anywhere;
+}
 .ap-promo .ap-table small {
   display: block;
   color: #526b86;
@@ -199,6 +210,6 @@
     content: 'Da quantità';
   }
   .ap-promo .promo-rows td:nth-child(6):before {
-    content: 'Valore';
+    content: 'Netto € / Extra %';
   }
 }

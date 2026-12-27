@@ -3,7 +3,7 @@ import type {ScopedQuery} from './api'
 
 const aggiornamento=z.strictObject({id:z.uuid(),revisione:z.int().positive().max(2147483646),completato:z.boolean()})
 const filtri=z.strictObject({
- vista:z.enum(['ricevuti','inviati']).default('ricevuti'),
+ vista:z.enum(['ricevuti','inviati','agenzia']).default('ricevuti'),
  stato:z.enum(['aperti','completati','tutti']).default('aperti'),
  mandante:z.uuid().optional(),q:z.string().trim().max(120).default(''),
  offset:z.coerce.number().int().min(0).max(999999).default(0)
@@ -19,8 +19,10 @@ export async function areaPromemoria(db:ScopedQuery,req:Request,url:URL,user:Rec
  }
  const f=filtri.safeParse(Object.fromEntries(url.searchParams)).data
  if(!f)return json({error:'Filtri non validi.'},400)
+ const agenzia=f.vista==='agenzia'
+ if(agenzia&&!(await db.query('SELECT agenzia.amministratore() AS admin')).rows[0]?.admin)return json({error:'Accesso negato.'},403)
  const condizioni=`FROM agenzia.promemoria p JOIN agenzia.mandanti_correnti() m ON m.id=p.mandante_id
-  WHERE p.agenzia_id=$1 AND p.${f.vista==='ricevuti'?'destinatario_id':'utente_id'}=$2
+  WHERE p.agenzia_id=$1 AND ${agenzia?'$2::uuid IS NOT NULL':f.vista==='ricevuti'?'p.destinatario_id=$2':'p.utente_id=$2'}
   AND ($3::uuid IS NULL OR p.mandante_id=$3)
   AND ($4='' OR strpos(lower(p.testo||' '||coalesce(p.dettagli->>'destinatario','')||' '||m.nome),lower($4))>0)`
  const params=[user.agenzia_id,user.utente_id,f.mandante??null,f.q]

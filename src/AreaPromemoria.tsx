@@ -1,18 +1,18 @@
 import {useEffect,useState} from 'react'
-import {Check,Inbox,RefreshCw,RotateCcw,Send} from 'lucide-react'
+import {Check,Users,Inbox,RefreshCw,RotateCcw,Send} from 'lucide-react'
 import type {Mandante} from './lib/mandanti'
 import type {VocePromemoria,ElencoPromemoria} from './lib/promemoria'
 import './area-promemoria.css'
 
-type Props={mandanti:Mandante[];request:<T>(path:string,init?:RequestInit)=>Promise<T>}
+type Props={admin:boolean;mandanti:Mandante[];request:<T>(path:string,init?:RequestInit)=>Promise<T>}
 const stati={aperti:'Da fare',completati:'Completati',tutti:'Tutti'}
 const posta={simulata:'Email simulata',accettata:'Email accettata',in_corso:'Invio in corso',incerto:'Invio incerto',errore:'Email rifiutata'}
 const data=(s:string)=>new Date(s).toLocaleString('it-IT',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Rome'})
 const path='/api/miei-promemoria'
 const messaggio=(e:unknown)=>e instanceof Error?e.message:'Operazione non riuscita.'
 
-export default function AreaPromemoria({mandanti,request}:Props){
- const [vista,cambia]=useState<'ricevuti'|'inviati'>('ricevuti')
+export default function AreaPromemoria({mandanti,request,admin}:Props){
+ const [vista,cambia]=useState<'ricevuti'|'inviati'|'agenzia'>('ricevuti')
  const [stato,seleziona]=useState<keyof typeof stati>('aperti')
  const [mandante,filtra]=useState(''),[q,cerca]=useState(''),[offset,pagina]=useState(0)
  const [tick,aggiorna]=useState(0),[busy,attendi]=useState(false)
@@ -42,16 +42,17 @@ export default function AreaPromemoria({mandanti,request}:Props){
   }catch(e){avvisa(messaggio(e))}finally{attendi(false)}
  }
  return <section className="ap-inbox">
-  <div className="ap-page-heading"><div><h1>I miei promemoria</h1>
-   <p>{vista==='ricevuti'?'Attività assegnate a te, comprese quelle che hai creato per te.':'Segui le attività che hai assegnato e l’esito delle email.'}</p>
+  <div className="ap-page-heading"><div><h1>{vista==='agenzia'?'Promemoria dell’agenzia':'I miei promemoria'}</h1>
+   <p>{vista==='agenzia'?'Tutti gli utenti delle mandanti abilitate. Solo il destinatario può completare o riaprire un’attività.':vista==='ricevuti'?'Attività assegnate a te, comprese quelle che hai creato per te.':'Segui le attività che hai assegnato e l’esito delle email.'}</p>
   </div><button className="ap-secondary" disabled={busy} onClick={()=>{reset();aggiorna(n=>n+1)}}><RefreshCw size={16}/> Aggiorna</button></div>
   <div className="ap-panel">
    <fieldset className="ap-inbox-filtri" disabled={busy}>
     <div className="ap-direction" role="group" aria-label="Casella">
      <button className="ap-folder" aria-pressed={vista==='ricevuti'} onClick={()=>{cambia('ricevuti');reset()}}><Inbox size={16}/> Ricevuti</button>
      <button className="ap-folder" aria-pressed={vista==='inviati'} onClick={()=>{cambia('inviati');reset()}}><Send size={16}/> Inviati</button>
+     {admin&&<button className="ap-folder" aria-pressed={vista==='agenzia'} onClick={()=>{cambia('agenzia');seleziona('tutti');reset()}}><Users size={16}/> Agenzia</button>}
     </div>
-    <label className="ap-label">Cerca nei promemoria<input type="search" maxLength={120} placeholder="Cliente, ordine, articolo o note" value={q} onChange={e=>{cerca(e.target.value);reset()}}/></label>
+    <label className="ap-label">Cerca nei promemoria<input type="search" maxLength={120} placeholder="Cliente, ordine, articolo, nome o note" value={q} onChange={e=>{cerca(e.target.value);reset()}}/></label>
     <label className="ap-label">Filtra per mandante<select value={mandante} onChange={e=>{filtra(e.target.value);reset()}}>
      <option value="">Tutte le mandanti</option>{mandanti.filter(m=>m.clienti&&(m.ordini||m.articoli)).map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}
     </select></label>
@@ -71,10 +72,10 @@ export default function AreaPromemoria({mandanti,request}:Props){
      <div>
       <div className="ap-inbox-meta"><span className={'ap-tag '+(item.completato_il?'ap-tag-green':'')}>{item.completato_il?'Completato':'Da fare'}</span>
        <b>{item.mandante}</b><time dateTime={item.istante}>{data(item.istante)}</time>
-       {item.mio&&item.autore?'Per me':d&&(vista==='ricevuti'?'Da '+d.mittente:'A '+d.destinatario)}
+       {vista==='agenzia'&&d?'Da '+d.mittente+' a '+d.destinatario:item.mio&&item.autore?'Per me':d&&(vista==='ricevuti'?'Da '+d.mittente:'A '+d.destinatario)}
       </div>
       {d?<><h2>{d.cliente}</h2><p className="ap-inbox-rif">{d.riferimenti.join(' · ')}</p><p className="ap-inbox-nota">{d.note}</p></>:<p className="ap-inbox-nota">{item.precedente}</p>}
-      <div className="ap-inbox-meta">{item.autore&&<span>{posta[item.stato]}</span>}
+      <div className="ap-inbox-meta">{(item.autore||vista==='agenzia')&&<span>{posta[item.stato]}</span>}
        {item.completato_il&&<span>Completato il {data(item.completato_il)}</span>}</div>
      </div>
      {item.mio&&<button disabled={busy} className={item.completato_il?'ap-secondary':'ap-primary'} onClick={()=>void completa(item)}>

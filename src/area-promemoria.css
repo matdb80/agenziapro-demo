@@ -13,5 +13,8 @@
 .ap-inbox-voce h2{font-size:17px;font-weight:700;margin:9px 0 2px}
 .ap-inbox-meta,.ap-inbox-rif{color:#536b7d;font-size:13px}
 .ap-inbox-nota{margin:8px 0;white-space:pre-wrap;font-size:15px}
-@media(max-width:1050px){.ap-inbox-filtri{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ap-inbox-filtri .ap-direction{grid-column:1/-1}}
+@media(max-width:1230px){.ap-inbox-filtri{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ap-inbox-filtri .ap-direction{grid-column:1/-1}}
 @media(max-width:630px){.ap-inbox-filtri{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px}.ap-inbox-stati{gap:10px;padding:0 12px}.ap-inbox-stati button{font-size:12px;gap:3px}.ap-inbox-voce{flex-direction:column;align-items:start;gap:10px;padding:14px}.ap-inbox-voce>div{max-width:100%}}
+
+.ap-inbox-filtri .ap-direction{display:flex;flex-wrap:wrap;max-width:100%}
+@media(max-width:480px){.ap-inbox-filtri .ap-folder{padding-inline:7px;gap:4px;font-size:12px}.ap-inbox-filtri .ap-direction{gap:4px}}

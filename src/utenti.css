@@ -1,0 +1,15 @@
+.ap-users article{display:grid;grid-template-columns:1fr 1.2fr 150px 140px;gap:14px;align-items:center;padding:18px;overflow-wrap:anywhere}
+.ap-users article+article{border-top:1px solid #dfe6ef}
+.ap-users article h2,.ap-userdialog h3{font-weight:700;font-size:16px}
+.ap-users article p,.ap-users article small{font-size:13px;color:#516b7b}
+.ap-users article .ap-tag{justify-self:start}
+.ap-userdialog form,.ap-userdialog fieldset{display:grid;gap:12px;min-width:0}
+.ap-userfields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:center}
+.ap-userfields :is(select,input:not([type=checkbox])){width:100%;padding:9px;border-radius:6px;border:1px solid #ccdbe2;background:white}
+.ap-userfields input[readonly]{background:#f1f5f8}
+.ap-user-scope{border:1px solid #d6e2e8;border-radius:9px;padding:12px}
+.ap-user-scope .ap-userfields{margin-top:12px;padding-top:10px;border-top:1px solid #e8eef1}
+.ap-uc{display:flex;align-items:center;gap:9px;min-height:28px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+.ap-uc input[type=checkbox]{width:17px;height:17px;accent-color:#1b627a;flex:none}
+@media(max-width:1100px){.ap-users article{grid-template-columns:1fr 1fr}}
+@media(max-width:570px){.ap-users article,.ap-userfields{grid-template-columns:minmax(0,1fr)}}

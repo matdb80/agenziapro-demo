@@ -1,3 +1,4 @@
+import {gestioneUtenti} from './utenti'
 import {areaPromemoria} from './area-promemoria'
 import {promemoriaApi} from './promemoria'
 import {preferiti} from './preferiti'
@@ -46,6 +47,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
+    const accesso=!!authenticate&&url.pathname==='/api/accesso'&&request.method==='POST'
+    const utenti=!!authenticate&&url.pathname==='/api/utenti'
     const area=!!authenticate&&url.pathname==='/api/miei-promemoria'
     const link=!!authenticate&&url.pathname==='/api/preferiti'
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
@@ -61,8 +64,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = (area&&request.method==='PUT')||(link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/promemoria','/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!area && !link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = accesso||(utenti&&['POST','PUT'].includes(request.method))||(area&&request.method==='PUT')||(link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/promemoria','/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!accesso && !utenti && !area && !link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -73,9 +76,12 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       if(authenticate&&url.pathname==='/api/promemoria')return await promemoriaApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       if(url.pathname==='/api/email')return await mailApi(request,url,identity,withSession as WithIdentity<C|string>,mail)
       return await (withSession as WithIdentity<C | string>)(identity, async db => {
+        if(accesso)await db.query('SELECT agenzia.collega_profilo()')
         const identity = await db.query('SELECT * FROM agenzia.identita_corrente()')
         const user = identity.rows[0]
         if (!user) return json({ error: 'Sessione non valida' }, 401)
+        if(accesso)return json({...user,profilo:(await db.query('SELECT agenzia.profilo_corrente() AS profilo')).rows[0].profilo})
+        if(utenti)return gestioneUtenti(db,request)
         if(area)return areaPromemoria(db,request,url,user)
         if(link)return preferiti(db,request,user)
         if(segnalazioni)return segnalazioniApi(db,request,url,user)
@@ -382,6 +388,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
+      if(code==='23505'&&utenti)return json({error:'Indirizzo già associato o in attesa di accesso.'},409)
       if(code==='23505'&&link)return json({error:'Questo indirizzo è già nei tuoi preferiti.'},409)
       if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)
       if(code==='P0022')return json({error:'Serve un listino valido per l’anno corrente per verificare le fasce.'},400)

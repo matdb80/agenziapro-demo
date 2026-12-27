@@ -17,8 +17,9 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql','db/migrations/029_area_promemoria.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql','db/migrations/029_area_promemoria.sql','db/migrations/030_profili.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
+ await db.query("UPDATE agenzia.utenti SET profilo='agente_admin' WHERE id=$1",[u])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
  const withIdentity:WithIdentity<string>=(subject,fn,write=false)=>db.transaction(async tx=>{
@@ -356,6 +357,55 @@ try{
   assert.ok(self.mio&&self.autore)
   assert.equal((await elenco('editor','?vista=inviati')).tutti,4)
   assert.equal((await withIdentity('limited',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,3)
+  type U=import('./src/lib/utenti').Utente
+  const utenti='/api/utenti',login='/api/accesso'
+  const auth=(nome:string)=>call(login,'POST',nome)
+  const az=(user:string)=>call(inbox+'?vista=agenzia&stato=tutti','GET',user)
+  const lista=async(user='editor')=>(await check<{dati:U[]}>('gestione abilitata',call(utenti,'GET',user),200)).dati
+  const profilo={nome:'Segreteria',profilo:'backoffice',attivo:true,accessi:{[ma]:['ordini.leggi','articoli.leggi','clienti.leggi','ordini.bozze']}}
+  const nuova={...profilo,email:'segreteria@example.org'}
+  const aggiungi=(d:unknown,user='editor')=>call(utenti,'POST',user,d)
+  const cambia=(d:unknown,user='editor')=>call(utenti,'PUT',user,d)
+  assert.equal((await check<{profilo:string}>('profilo attivo',auth('editor'),200)).profilo,'agente_admin')
+  await check('accesso non censito',auth('secretary'),401)
+  await check('non admin non elenca utenti',call(utenti,'GET','limited'),403)
+  await check('non admin non crea utenti',aggiungi(nuova,'limited'),403)
+  await check('non admin non consulta agenzia',az('limited'),403)
+  assert.equal((await check<Elenco>('agente amministratore consulta agenzia',az('editor'),200)).tutti,4)
+  assert.equal((await lista()).length,3)
+  await check('non posso modificarmi',cambia({...profilo,id:u,versione:1}),403)
+  await check('modifica di altra agenzia',cambia({...profilo,id:other,versione:1}),403)
+  await check('email duplicata',aggiungi({...nuova,email:'EDITOR@example.org'}),409)
+  await check('mandante estranea',aggiungi({...nuova,accessi:{[mb]:['ordini.leggi']}}),403)
+  await check('dipendenze obbligatorie',aggiungi({...nuova,accessi:{[ma]:['ordini.bozze']}}),400)
+  await check('profilo sconosciuto',aggiungi({...nuova,profilo:'root'}),400)
+  const target=(await check<{id:string}>('nuovo utente in attesa',aggiungi(nuova),201)).id
+  assert.ok((await lista()).find(x=>x.id===target)?.attesa)
+  await check('profilo in attesa già registrato',aggiungi(nuova),409)
+  await db.exec(`INSERT INTO neon_auth."user" VALUES ('secretary','Segreteria@example.org',false,false)`)
+  await check('email non verificata esclusa',auth('secretary'),401)
+  await db.exec(`UPDATE neon_auth."user" SET "emailVerified"=true WHERE id='secretary'`)
+  assert.equal((await check<{profilo:string}>('primo accesso collegato',auth('secretary'),200)).profilo,'backoffice')
+  await check('backoffice non amministra',az('secretary'),403)
+  assert.equal((await elenco('secretary')).tutti,0)
+  assert.equal((await withIdentity('secretary',tx=>tx.query('select * from agenzia.promemoria'))).rows.length,0)
+  const edit={...profilo,id:target,versione:2,profilo:'backoffice_admin'}
+  await check('protezione versione precedente',cambia({...edit,versione:1}),409)
+  await check('abilita amministratore backoffice',cambia(edit),200)
+  assert.equal((await check<Elenco>('backoffice amministratore legge agenzia',az('secretary'),200)).tutti,4)
+  assert.equal((await lista('secretary')).find(x=>x.io)?.profilo,'backoffice_admin')
+  await check('permesso non posseduto',aggiungi({...nuova,email:'nuova@example.org',accessi:{[ma]:['fatture.leggi']}},'secretary'),403)
+  await check('admin non completa per un collega',chiudi('secretary',3),409)
+  await check('non amplia privilegi di altri amministratori',cambia({...edit,id:u,versione:1},'secretary'),403)
+  await check('riduce diritti sulle mandanti',cambia({...edit,versione:3,accessi:{[ma]:['clienti.leggi','ordini.leggi']}}),200)
+  assert.equal((await check<Elenco>('vista amministrativa limitata alle autorizzazioni',az('secretary'),200)).tutti,2)
+  await check('revoca amministrazione',cambia({...edit,versione:4,profilo:'agente'}),200)
+  await check('vista amministrativa revocata senza nuovo login',az('secretary'),403)
+  await check('disattiva profilo',cambia({...edit,versione:5,attivo:false}),200)
+  await check('account disattivato non entra',auth('secretary'),401)
+  await db.exec(`INSERT INTO neon_auth."user" VALUES ('existing','existing@example.org',true,false)`)
+  await check('abilita account già verificato',aggiungi({...nuova,email:'existing@example.org'}),201)
+  await check('accesso account collegato',auth('existing'),200)
  }
  const pdf=pdfBozza(saved,'Mandante sintetico A')
  assert.equal(pdf.getNumberOfPages(),1);assert.ok(pdf.output().includes('BOZZA DI COLLAUDO'));ok('PDF usa snapshot persistito e watermark')

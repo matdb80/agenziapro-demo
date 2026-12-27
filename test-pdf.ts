@@ -30,3 +30,112 @@ if (output) {
   writeFileSync(join(output, 'ordine-multipagina.pdf'), Buffer.from(multiplo.output('arraybuffer')))
 }
 console.log(`PDF: ordine singolo 1 pagina; ordine complesso ${multiplo.getNumberOfPages()} pagine; logo incorporato.`)
+
+// Moduli del collaudo connesso. Solo dati sintetici per i facsimili.
+import { pdfBozza, pdfStorico } from './src/lib/pdf-bozza'
+import { pdfCliente, pdfElenco } from './src/lib/pdf-statistiche'
+import { elencoCompleto, type SchedaStatistica, type Cliente, type Report } from './src/lib/statistiche'
+import { nuovaBozza, type BozzaSalvata } from './src/lib/bozze'
+import { marchioAgenda } from './src/lib/marchio-agenda'
+import { readFileSync } from 'node:fs'
+
+assert.equal(marchioAgenda.split(',')[1], readFileSync('src/assets/agenda-originale.webp').toString('base64'))
+const nome = 'Linea Sicurezza  ·  Facsimile'
+const cl = { codice: '004128', nome: 'Serramenti Aurora S.r.l.', indirizzo: 'Via delle Officine 12', cap: '32100',
+  citta: 'Belluno', provincia: 'BL', pagamento: 'Bonifico a 60 giorni fine mese' }
+const prodotti: [string, string, number, number][] = [
+  ['SR-4012-DX', 'Serratura da infilare per montante stretto, entrata 35 mm', 24, 48.50],
+  ['CL-3035-NI', 'Cilindro europeo 30 + 35 mm, finitura nichelata', 30, 26.75],
+  ['IN-9220', 'Incontro regolabile in acciaio zincato, destro', 24, 8.25],
+  ['MA-4410-NS', 'Coppia di maniglie con rosetta, nero satinato', 12, 41.00],
+  ['VT-0540', 'Kit di fissaggio con viti per profili in alluminio', 40, 4.50],
+]
+const articoli = prodotti.map(([codice, descrizione, quantita, listino], i) => ({
+  articolo_id: 'a' + i, codice, descrizione, um: 'pz', quantita, listino, netto: +(listino * 0.6).toFixed(3),
+  importo: +(listino * 0.6 * quantita).toFixed(2), fonte: 'standard', sconto: '40%', minima: null, sotto_minima: false,
+}))
+const lordo = articoli.reduce((s, r) => s + r.importo, 0)
+const bozza: BozzaSalvata = {
+  id: 'b1', numero: 128, revisione: 2,
+  dati: { ...nuovaBozza(), cliente_id: 'c1', anno_listino: 2026, data_ordine: '2026-12-22', tipo_ordine: 'Riassortimento',
+    riferimento: 'Acquisto 482 del 21/12/2026', consegna: 'Entro il 18 gennaio 2027', destinatario: 'Magazzino centrale',
+    indirizzo_destinazione: 'Via del Lavoro 8, 32032 Feltre (BL)', note: 'Verificare con il magazzino la disponibilità per una consegna unica.',
+    righe: articoli.map(r => ({ articolo_id: r.articolo_id, quantita: String(r.quantita), sconto_manuale: null })) },
+  calcolo: { cliente: cl, righe: articoli, lordo, sconto_testata: 3, imponibile: +(lordo * 0.97).toFixed(2),
+    minime_rispettate: true, versione_calcolo: 'esempio' },
+}
+const interna = pdfBozza(bozza, nome)
+const esterna = pdfBozza(bozza, nome, true)
+assert.ok(interna.output().includes('Verificare con il magazzino'))
+assert.ok(!esterna.output().includes('Verificare con il magazzino'))
+const lunga = pdfBozza({ ...bozza, calcolo: { ...bozza.calcolo, righe: Array.from({length: 50}, (_, i) =>
+  ({...articoli[0], codice: 'COD-' + (i + 1), descrizione: 'Finitura di prova '.repeat(5) + 'FINE-' + (i + 1) })) } }, nome)
+assert.ok(lunga.getNumberOfPages() > 2)
+assert.ok(lunga.output().includes('FINE-50'))
+assert.equal(lunga.output().split('Articolo e descrizione').length - 1, lunga.getNumberOfPages())
+assert.equal(lunga.output().split('Imponibile').length - 1, 1)
+
+assert.throws(() => pdfBozza({ ...bozza, calcolo: { ...bozza.calcolo, minime_rispettate: false } }, nome, true))
+const storico = pdfStorico({
+  numero: '2025/0182', codice_cliente: cl.codice, ragione_sociale: cl.nome, valuta: 'EUR', imponibile: String(lordo),
+  stato: 'inoltrato', data_ordine: '2025-11-18',
+}, nome, articoli.map((r, i) => ({
+  id: String(i), articolo_id: null, codice_snapshot: r.codice, descrizione_snapshot: r.descrizione, um: r.um,
+  quantita: String(r.quantita), listino_unitario: String(r.listino), sconti_sequenza: [40],
+  netto_unitario: String(r.netto), importo: String(r.importo),
+})))
+const mesi = [3100,2650,3860,2340,4120,2560,3750,880,4170,3420,4610,3200].map((ordinato, i) => ({
+  mese: i + 1, ordinato, precedente: [2380,2430,3610,2380,3100,3150,2540,480,3990,2950,3820,2170][i], numero: 2, numero_prec: 1,
+}))
+const ora = mesi.reduce((s, r) => s + r.ordinato, 0)
+const prima = mesi.reduce((s, r) => s + r.precedente, 0)
+const persona: Cliente = { id: 'c1', codice_cliente: cl.codice, ragione_sociale: cl.nome, provincia: cl.provincia,
+  numero: 24, ordinato: ora, precedente: prima, ultimo: '2026-12-22', medio: +(ora/24).toFixed(2),
+  incomplete: false, prezzi: [{um:'pz', prezzo: ora/2000}] }
+const scheda: SchedaStatistica = {
+  oggi:'2026-12-27',dal:'2026-01-01',al:'2026-12-27',prima_dal:'2025-01-01',prima_al:'2025-12-27',valuta:'EUR',valute:['EUR'],
+  ordini:true,ordinato:String(ora),precedente:String(prima),numero:24,numero_prec:12,attesa:0,valore_attesa:null,archivio:0,
+  attivi:1,ultimo:persona.ultimo,totale:1,dati:[persona],mesi,
+  anni:[ora,prima,30200,25500,21800].flatMap((tot,i) => (i ? [false,true] : [false]).map(intero => {
+    const anno = 2026-i, ordinato=tot+(intero?350:0), numero=[24,12,16,14,12][i]+Number(intero), pezzi=2000-100*i+(intero?14:0)
+    return {anno,al:anno+'-12-27',intero,numero,ordinato,medio:ordinato/numero,pezzi,unitario:ordinato/pezzi,altre_um:false,incomplete:false}
+  })),
+}
+const schedaPdf = pdfCliente(scheda,nome,persona.id)
+assert.throws(()=>pdfCliente(scheda,nome,'altra'))
+assert.throws(()=>pdfCliente({...scheda,mesi:[]},nome,persona.id))
+const voci: [string,string,number,number,number][] = [
+  ['Falegnameria del Borgo','TV',32160,33820,19],['Metalprofilo Est','VI',28540,26330,17],
+  ['Finestre delle Alpi','TN',18950,12350,14],['Infissi di Collina','PD',14190,15480,10],
+  ['Laboratorio del Vetro','BL',13580,0,9],['Portoni Valbruna','UD',11640,10050,8],
+  ['Centro Serramenti Nord','VE',0,8340,0],
+]
+const elenco = [persona,...voci.map(([ragione_sociale,provincia,ordinato,precedente,numero],i) => ({
+  id:'cliente-'+i, codice_cliente:String(5230+i).padStart(6,'0'), ragione_sociale,provincia,numero,ordinato:ordinato||null,
+  precedente:precedente||null,ultimo:numero?'2026-11-'+(25-i):'2025-08-03',medio:numero?+(ordinato/numero).toFixed(2):null,
+  incomplete:i===2,prezzi:numero&&i!==2?[{um:'pz',prezzo:ordinato/(1200-i*130)}]:[],
+}))]
+const filtri={gruppo:'tutti',ordine:'ordinato',termine:''}
+const rapporto={...scheda,totale:elenco.length,dati:elenco}
+const elencoPdf=pdfElenco(rapporto,nome,filtri)
+assert.throws(()=>pdfElenco({...rapporto,totale:12},nome,filtri))
+const tanti=Array.from({length:217},(_,i)=>({...persona,id:'r'+i,ragione_sociale:'Ragione sociale estesa del cliente di prova '+i}))
+const vista:Report={...rapporto,totale:tanti.length,dati:tanti.slice(30,60)}
+const percorso='/api/statistiche-clienti?mandante=test&offset=30&limit=30&gruppo=attivi&q=prova&ordine=calo&valuta=EUR'
+const tutte=await elencoCompleto(async <T>(path:string)=>{
+  const p=new URL(path,'https://test.invalid').searchParams
+  assert.equal(p.get('al'),scheda.al);assert.equal(p.get('q'),'prova');assert.equal(p.get('gruppo'),'attivi')
+  assert.equal(p.get('ordine'),'calo');assert.equal(p.get('limit'),'100')
+  const off=Number(p.get('offset'))
+  return {...vista,dati:tanti.slice(off,off+100)} as T
+},percorso,vista)
+assert.equal(tutte.dati.length,217)
+const paginato=pdfElenco(tutte,nome,filtri)
+assert.ok(paginato.getNumberOfPages()>5 && paginato.output().includes('prova 216'))
+await assert.rejects(elencoCompleto(async <T>()=>({...vista,dati:tanti.slice(0,100)}) as T,percorso,vista))
+for(const [file,doc] of Object.entries({bozza:interna,cliente:esterna,storico,scheda:schedaPdf,elenco:elencoPdf})){
+  assert.ok(doc.output().includes('/Subtype /Image'),file)
+  if(output)writeFileSync(join(output,'agenda-'+file+'.pdf'),Buffer.from(doc.output('arraybuffer')))
+  console.log('Agenda',file,doc.getNumberOfPages())
+}
+console.log('PDF Agenda, archivio, statistiche e filtri su 217 clienti verificati')

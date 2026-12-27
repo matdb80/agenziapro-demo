@@ -26,7 +26,7 @@ const periodi=`WITH date_ref AS (
 ), ord AS MATERIALIZED (
  SELECT o.id,o.cliente_mandante_id cliente,o.imponibile,o.data_ordine,o.stato,o.data_ordine>=d.dal attuale
  FROM agenzia.ordini o CROSS JOIN date_ref d
- WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4 AND o.stato IN ('inoltrato','storico_non_classificato','da_inoltrare')
+ WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4 AND ($5::uuid IS NULL OR o.cliente_mandante_id=$5) AND o.stato IN ('inoltrato','storico_non_classificato','da_inoltrare')
  AND (o.data_ordine BETWEEN d.dal AND d.al OR o.data_ordine BETWEEN d.prima_dal AND d.prima_al)
 )`
 // Le righe vengono raggruppate per ordine prima di calcolare conteggi e medie.
@@ -36,7 +36,7 @@ const completo=`count(r.posizione)>0 AND max(r.posizione)-min(r.posizione)+1=cou
  AND sum(r.importo)+0.01>=max(s.imponibile)`
 const serie=`WITH storico AS MATERIALIZED (
  SELECT o.id,extract(year from o.data_ordine)::int anno,o.data_ordine,o.imponibile
- FROM agenzia.ordini o WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4
+ FROM agenzia.ordini o WHERE o.agenzia_id=$1 AND o.mandante_id=$2 AND o.valuta=$4 AND ($5::uuid IS NULL OR o.cliente_mandante_id=$5)
  AND o.stato IN ('inoltrato','storico_non_classificato','da_inoltrare') AND o.data_ordine<=$3::date
 ), anni AS (
  SELECT anno,($3::date-make_interval(years=>extract(year from $3::date)::int-anno))::date al FROM
@@ -68,6 +68,7 @@ const ordinamenti={
  calo:'coalesce(ordinato,0)-coalesce(precedente,0)',ultimo:'ultimo DESC NULLS LAST',frequenza:'numero DESC NULLS LAST'
 }
 const filtri=z.object({
+ cliente:z.uuid().optional(),
  al:z.iso.date().optional(),valuta:z.string().regex(/^[A-Z]{3}$/).default('EUR'),
  q:z.string().trim().max(100).default(''),ordine:z.enum(['ordinato','cliente','calo','ultimo','frequenza']).default('ordinato'),
  gruppo:z.enum(['tutti','attivi','fermi','calo']).default('tutti')
@@ -81,7 +82,10 @@ export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSe
  if(!info||clienti&&(!info.clienti||!info.ordini))return negato()
  const oggi=String(info.oggi),al=clienti?parse.data.al??oggi:oggi
  if(al>oggi||al<'2000-01-01')return invalido()
- const values=[ag,m,al,valuta]
+ // La scheda PDF limita anche il confronto annuale e mensile al solo cliente.
+ const cliente=parse.data.cliente??null
+ if(cliente&&(!clienti||q||gruppo!=='tutti'||offset))return invalido()
+ const values=[ag,m,al,valuta,cliente]
  const anni=info.ordini?(await db.query(serie,values)).rows:[]
  const riepilogo=(await db.query(periodi+`,
  tot AS (SELECT ${metriche},count(*) FILTER(WHERE stato='storico_non_classificato')::int AS archivio,
@@ -102,20 +106,20 @@ export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSe
   SELECT cliente,${metriche},round(avg(imponibile) FILTER(WHERE attuale),2) AS medio FROM ord GROUP BY cliente
  ), storico_cliente AS (
   SELECT h.cliente_mandante_id cliente,max(h.data_ordine)::text ultimo FROM agenzia.ordini h
-  WHERE h.agenzia_id=$1 AND h.mandante_id=$2 AND h.valuta=$4 AND h.data_ordine<=$3::date
+  WHERE h.agenzia_id=$1 AND h.mandante_id=$2 AND h.valuta=$4 AND ($5::uuid IS NULL OR h.cliente_mandante_id=$5) AND h.data_ordine<=$3::date
     AND h.stato IN ('inoltrato','storico_non_classificato','da_inoltrare')
   GROUP BY h.cliente_mandante_id
  ), elenco AS MATERIALIZED (
   SELECT c.id,c.codice_cliente,c.ragione_sociale,c.provincia,o.numero,o.ordinato,o.precedente,h.ultimo,o.medio
   FROM agenzia.clienti_mandanti c LEFT JOIN storico_cliente h ON h.cliente=c.id
   LEFT JOIN per_cliente o ON o.cliente=c.id
-  WHERE c.agenzia_id=$1 AND c.mandante_id=$2
-  AND ($5='' OR strpos(lower(c.ragione_sociale),lower($5))>0 OR strpos(lower(c.codice_cliente),lower($5))>0)
-  AND ($6='tutti' OR ($6='attivi' AND o.numero>0) OR ($6='fermi' AND o.numero_prec>0 AND o.numero=0)
-       OR ($6='calo' AND o.precedente>coalesce(o.ordinato,0)))
+  WHERE c.agenzia_id=$1 AND c.mandante_id=$2 AND ($5::uuid IS NULL OR c.id=$5)
+  AND ($6='' OR strpos(lower(c.ragione_sociale),lower($6))>0 OR strpos(lower(c.codice_cliente),lower($6))>0)
+  AND ($7='tutti' OR ($7='attivi' AND o.numero>0) OR ($7='fermi' AND o.numero_prec>0 AND o.numero=0)
+       OR ($7='calo' AND o.precedente>coalesce(o.ordinato,0)))
  ), pagina AS MATERIALIZED (
   SELECT *,row_number() OVER (ORDER BY ${ordinamenti[ordine]},id) pos FROM elenco
-  ORDER BY ${ordinamenti[ordine]},id LIMIT $7 OFFSET $8
+  ORDER BY ${ordinamenti[ordine]},id LIMIT $8 OFFSET $9
  ), mancanti AS (
   SELECT s.cliente FROM pagina p JOIN ord s ON s.cliente=p.id AND s.attuale
   LEFT JOIN agenzia.righe_ordine r ON r.ordine_id=s.id AND r.agenzia_id=$1 AND r.mandante_id=$2
@@ -129,5 +133,10 @@ export async function indicatori(db:ScopedQuery,ag:unknown,m:string,params:URLSe
  SELECT (SELECT count(*)::int FROM elenco) totale,coalesce(jsonb_agg(to_jsonb(p)||
   jsonb_build_object('incomplete',EXISTS(SELECT FROM mancanti m WHERE m.cliente=p.id),'prezzi',coalesce((SELECT jsonb_agg(jsonb_build_object('um',um,'prezzo',prezzo) ORDER BY um)
    FROM prezzi WHERE cliente=p.id),'[]'::jsonb)) ORDER BY pos),'[]'::jsonb) dati FROM pagina p`,[...values,q,gruppo,limit,offset])
- return json({...risultato,...dettagli.rows[0]})
+ if(!cliente)return json({...risultato,...dettagli.rows[0]})
+ if(dettagli.rows[0]?.totale!==1)return json({error:'Cliente non disponibile.'},404)
+ const mesi=await db.query(periodi+`
+ SELECT extract(month FROM data_ordine)::int mese,${metriche}
+ FROM ord GROUP BY 1 ORDER BY 1`,values)
+ return json({...risultato,...dettagli.rows[0],mesi:mesi.rows})
 }

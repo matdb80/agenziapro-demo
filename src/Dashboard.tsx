@@ -1,8 +1,8 @@
 import Preferiti from './Preferiti'
 import Anagrafiche from './Anagrafiche'
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from './components/ui/dialog'
-import {useState} from 'react'
-import {ChartNoAxesCombined,FileText,ArrowRight,Plus,ArrowLeft} from 'lucide-react'
+import {useState,useRef,useEffect} from 'react'
+import {ChartNoAxesCombined,FileText,ArrowRight,Plus,ArrowLeft,Download} from 'lucide-react'
 import {dateIt,money} from './lib/order-entry'
 import {useRead} from './hooks/useRead'
 import type {Mandante} from './lib/mandanti'
@@ -10,18 +10,8 @@ import './panoramica.css'
 
 type Props={sfondo?:React.ReactNode;mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean,bozzaId?:string)=>void}
 type Draft={id:string;numero:number;cliente_nome:string;data_ordine:string;imponibile:number|string}
-type Anno={anno:number;al:string;intero:boolean;numero:number;ordinato:Importo;medio:Importo;pezzi:Importo;unitario:Importo;altre_um:boolean;incomplete:boolean}
-type Totali={
- oggi:string;dal:string;al:string;prima_dal:string;prima_al:string;valuta:string;valute:string[]
- ordini:boolean;ordinato:string|null;precedente:string|null;numero:number;numero_prec:number
- attesa:number;valore_attesa:Importo;archivio:number;attivi:number;ultimo:string|null;anni:Anno[]
-}
-type Cliente={
- id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:number|null
- precedente:number|null;ultimo:string|null;medio:number|null;incomplete:boolean;prezzi:{um:string;prezzo:number}[]
-}
-type Report=Totali&{logo?:string|null;bozze?:number;totale:number;dati:Cliente[]}
-type Importo=number|string|null
+import type {Importo,Report,Totali,Cliente,SchedaStatistica} from './lib/statistiche'
+import {elencoCompleto} from './lib/statistiche'
 const importo=(n:Importo,v:string,dec=2)=>n==null?'—':Number(n).toLocaleString('it-IT',{minimumFractionDigits:dec,maximumFractionDigits:dec})+' '+(v==='EUR'?'€':v)
 const intero=(n:number)=>n.toLocaleString('it-IT')
 function Scostamento({oggi,prima}:{oggi:Importo;prima:Importo}){
@@ -93,11 +83,15 @@ function Bozze({mandante,request,onNavigate,totale}:Props&{totale?:number}){
  </div>
 }
 
-function Tabella({r,offset,pagina,limit,apri}:{apri:(id:string)=>void;r:Report;offset:number;pagina:(n:number)=>void;limit:number}){
+function Tabella({r,offset,pagina,limit,apri,scarica,inCorso,daApplicare}:{
+ scarica:(c?:Cliente)=>void;inCorso:string;daApplicare:boolean;apri:(id:string)=>void;r:Report;offset:number;pagina:(n:number)=>void;limit:number}){
  const v=r.valuta
  return <section className="ap-panel">
   <div className="ap-panel-head"><h2><b>{intero(r.totale)} {r.totale===1?'cliente':'clienti'}</b></h2>
    <div className="ap-actions">
+    {r.ordini&&<button type="button" className="ap-secondary" disabled={!r.totale||!!inCorso||daApplicare}
+     data-tooltip="Scarica tutti i clienti che corrispondono ai filtri applicati, comprese le altre pagine"
+     onClick={()=>scarica()}><Download size={16}/>{inCorso==='elenco'?'Preparazione…':'PDF elenco'}</button>}
     <button className="ap-secondary" disabled={!offset} onClick={()=>pagina(offset-limit)}>Precedente</button>
     <span>Pagina {offset/limit+1} di {Math.max(1,Math.ceil(r.totale/limit))}</span>
     <button className="ap-secondary" disabled={offset+limit>=r.totale} onClick={()=>pagina(offset+limit)}>Successiva</button>
@@ -111,7 +105,10 @@ function Tabella({r,offset,pagina,limit,apri}:{apri:(id:string)=>void;r:Report;o
       {r.ordini&&<><th>Ordine medio</th><th>Netto medio di riga</th><th>Ultimo ordine</th></>}
      </tr></thead>
      <tbody>{r.dati.map(c=><tr key={c.id}>
-      <td><button className="ap-text-btn" onClick={()=>apri(c.id)}>{c.ragione_sociale}</button><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small></td>
+      <td><button className="ap-text-btn" onClick={()=>apri(c.id)}>{c.ragione_sociale}</button><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small>
+       {r.ordini&&<button type="button" className="ap-text-btn" disabled={!!inCorso||daApplicare}
+        aria-label={'PDF cliente '+c.ragione_sociale} data-tooltip="Scarica la scheda statistica del cliente con confronto mensile e annuale"
+        onClick={()=>scarica(c)}><Download size={14}/>{inCorso===c.id?'Preparazione…':'PDF cliente'}</button>}</td>
       {r.ordini&&<><td>{c.numero??0}</td><td><strong>{importo(c.ordinato,v)}</strong></td><td>{importo(c.precedente,v)}</td>
        <td>{!c.numero&&Number(c.precedente)>0?<span className="ap-var neg">Fermo</span>:<Scostamento oggi={c.ordinato} prima={c.precedente}/>}</td></>}
       {r.ordini&&<><td>{importo(c.medio,v)}</td>
@@ -138,6 +135,32 @@ export default function Dashboard(props:Props){
  }
  const path=(statistiche?'/api/statistiche-clienti?':'/api/panoramica?')+params
  const {data:d,error}=useRead<Report>(request,path)
+ const [inCorso,prepara]=useState(''),[errorePdf,segnala]=useState('')
+ const operazione=useRef(0)
+ useEffect(()=>()=>{operazione.current++},[])
+ const daApplicare=q.trim()!==termine
+ async function scarica(c?:Cliente){
+  if(inCorso||!d?.ordini||daApplicare)return
+  const turno=++operazione.current
+  prepara(c?.id??'elenco');segnala('')
+  try{
+   const {pdfCliente,pdfElenco}=await import('./lib/pdf-statistiche')
+   const {nomeFile}=await import('./lib/pdf-agenda')
+   const nome='Agenda-'+nomeFile(mandante.nome)+'-'
+   if(c){
+    const query=new URLSearchParams({mandante:mandante.id,cliente:c.id,al:d.al,valuta:d.valuta})
+    const singolo=await request<SchedaStatistica>('/api/statistiche-clienti?'+query)
+    if(turno!==operazione.current)return
+    if(singolo.al!==d.al||singolo.valuta!==d.valuta)throw Error('Periodo o valuta non corrispondenti.')
+    pdfCliente(singolo,mandante.nome,c.id).save(nome+'Cliente-'+nomeFile(c.codice_cliente)+'-'+d.al+'-'+d.valuta+'.pdf')
+   }else{
+    const tutti=await elencoCompleto(request,path,d)
+    if(turno!==operazione.current)return
+    pdfElenco(tutti,mandante.nome,{gruppo,ordine,termine}).save(nome+'Clienti-'+d.al+'-'+d.valuta+'.pdf')
+   }
+  }catch(e){if(turno===operazione.current)segnala(e instanceof Error?e.message:'PDF non disponibile. Riprova.')}
+  finally{if(turno===operazione.current)prepara('')}
+ }
  const oggi=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome'}).format(new Date())
  const opzioni=d?.valute??[valuta]
  return <section className="ap-work ap-panoramica">
@@ -169,7 +192,9 @@ export default function Dashboard(props:Props){
      <option value="cliente">Ragione sociale</option>
     </select></label>
    </form>
-   {d&&<Tabella apri={apri} r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
+   {daApplicare&&<p className="ap-muted">Premi Cerca per applicare il filtro prima di scaricare il PDF.</p>}
+   {errorePdf&&<p className="ap-error" role="alert">{errorePdf}</p>}
+   {d&&<Tabella scarica={scarica} inCorso={inCorso} daApplicare={daApplicare} apri={apri} r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
     {mandante.clienti&&mandante.ordini&&<button className="ap-stat-link" onClick={()=>onNavigate('statistiche')}>
      <ChartNoAxesCombined size={25}/><span><b>Statistiche clienti</b><small>Confronta ordinato, prezzi medi e frequenza degli ordini. Individua chi non ha riordinato.</small></span><ArrowRight size={21}/></button>}
     {mandante.ordini&&<Bozze {...props} totale={d?.bozze}/>}

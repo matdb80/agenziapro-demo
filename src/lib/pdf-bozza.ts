@@ -1,44 +1,93 @@
-import {jsPDF} from 'jspdf'
-import type {BozzaSalvata} from './bozze'
-import {dateIt,money,priceSource} from './order-entry'
+import type { BozzaSalvata } from './bozze'
+import { dateIt, priceSource } from './order-entry'
+import { denaro, inchiostro, ModuloAgenda, numeroIt, rosa, rubino } from './pdf-agenda'
+import { scontoRigaStorica, type RigaStorica } from './storico'
 
-// Only persisted, server-calculated snapshots are accepted by the UI.
-export function pdfBozza(b:BozzaSalvata,mandante:string,conferma=false){
- const pdf=new jsPDF({unit:'mm',format:'a4'}),c=b.calcolo,d=b.dati
- const left=14,right=196
- let y=14
- pdf.setProperties({title:(conferma?'Riepilogo ordine raccolto B-':'AgenziaPro - Bozza B-')+b.numero,subject:conferma?'Riepilogo ordine raccolto':'Collaudo - non inviare'})
- function ensure(h:number){if(y+h>277){pdf.addPage();header();return true}return false}
- function header(){
-   pdf.setFillColor(22,45,79);pdf.rect(0,0,210,28,'F');pdf.setTextColor(255);pdf.setFont('helvetica','bold');pdf.setFontSize(19);pdf.text('AgenziaPro',left,12)
-   pdf.setFontSize(10);pdf.text(conferma?'RIEPILOGO ORDINE RACCOLTO':'BOZZA DI COLLAUDO',right,12,{align:'right'});pdf.setFont('helvetica','normal');pdf.setFontSize(9);pdf.text('B-'+b.numero+'  /  Rev. '+b.revisione+'  /  '+dateIt(d.data_ordine),right,19,{align:'right'});pdf.text(conferma?'Copia cliente - ordine da verificare':'Collaudo - non inoltrare',left,19);pdf.setTextColor(28,44,65);y=36
- }
- function textField(label:string,value:string){
-   if(!value.trim())return
-   pdf.setFontSize(9);pdf.setFont('helvetica','bold');ensure(12);pdf.text(label,left,y);y+=5;pdf.setFont('helvetica','normal')
-   const lines=pdf.splitTextToSize(value,182) as string[]
-   for(const line of lines){ensure(5);pdf.text(line,left,y);y+=5}
-   y+=2
- }
- function tableHead(){pdf.setFillColor(231,239,250);pdf.rect(left,y,182,8,'F');pdf.setFontSize(8);pdf.setFont('helvetica','bold');pdf.text('Articolo / condizione',left+2,y+5);pdf.text('Q.tà',113,y+5,{align:'right'});pdf.text('Listino',138,y+5,{align:'right'});pdf.text('Netto',164,y+5,{align:'right'});pdf.text('Importo',right-2,y+5,{align:'right'});y+=8}
- header();textField('Mandante',mandante);textField('Cliente',c.cliente.codice+' - '+c.cliente.nome);textField('Indirizzo', [c.cliente.indirizzo,c.cliente.cap,c.cliente.citta,c.cliente.provincia].filter(Boolean).join(' '));textField('Pagamento',c.cliente.pagamento);textField('Listino',String(d.anno_listino));textField('Riferimento',d.riferimento);textField('Tipo ordine',d.tipo_ordine);textField('Consegna',d.consegna);textField('Destinatario',d.destinatario);textField('Destinazione',d.indirizzo_destinazione)
- ensure(15);tableHead()
- for(const [i,r] of c.righe.entries()){
-   pdf.setFontSize(8.5);pdf.setFont('helvetica','normal')
-   const lines=pdf.splitTextToSize(r.codice+' - '+r.descrizione+'\n'+priceSource(r.fonte)+' / '+r.sconto+(r.sotto_minima?' / MINIMO '+r.minima+' '+r.um:''),87) as string[]
-   // Render unusually long descriptions in chunks, preserving numeric values on first chunk.
-   let start=0
-   while(start<lines.length){
-     if(ensure(15))tableHead()
-     const count=Math.min(lines.length-start,Math.max(1,Math.floor((277-y-4)/4.2))),height=Math.max(11,count*4.2+4)
-     if(i%2===0){pdf.setFillColor(247,249,252);pdf.rect(left,y,182,height,'F')}
-     pdf.setFont('helvetica','normal');pdf.setFontSize(8.5);pdf.text(lines.slice(start,start+count),left+2,y+5,{lineHeightFactor:1.15})
-     if(start===0){pdf.text(String(r.quantita)+' '+r.um,113,y+5,{align:'right'});pdf.text(money(r.listino,3),138,y+5,{align:'right'});pdf.text(money(r.netto,3),164,y+5,{align:'right'});pdf.setFont('helvetica','bold');pdf.text(money(r.importo),right-2,y+5,{align:'right'})}
-     y+=height;start+=count
-   }
- }
- y+=6;if(!conferma)textField('Note ordine',d.note);ensure(30);pdf.setFillColor(239,244,251);pdf.rect(104,y,92,27,'F');pdf.setFontSize(10);pdf.setFont('helvetica','normal');pdf.text('Somma righe',108,y+6);pdf.text(money(c.lordo),192,y+6,{align:'right'});pdf.text('Sconto testata',108,y+13);pdf.text(c.sconto_testata+'%',192,y+13,{align:'right'});pdf.setFont('helvetica','bold');pdf.setFontSize(12);pdf.text('Imponibile',108,y+22);pdf.text(money(c.imponibile),192,y+22,{align:'right'});y+=31
- if(!c.minime_rispettate){ensure(10);pdf.setTextColor(155,40,30);pdf.setFontSize(9);pdf.text('Quantità minime non rispettate - bozza non pronta all’inoltro.',left,y)}
- for(let i=1;i<=pdf.getNumberOfPages();i++){pdf.setPage(i);pdf.setTextColor(90,105,125);pdf.setFont('helvetica','normal');pdf.setFontSize(8);pdf.text(conferma?'In attesa di accettazione della mandante - B-'+b.numero+' / Rev. '+b.revisione:'COLLAUDO - non valido come ordine definitivo',left,288);pdf.text(i+' / '+pdf.getNumberOfPages(),right,288,{align:'right'})}
- return pdf
+export const riepilogoConsentito = (b: BozzaSalvata) =>
+  b.calcolo.minime_rispettate && b.calcolo.imponibile > 0 && b.calcolo.righe.every(r => r.netto > 0)
+
+const colonne = [
+  { nome: 'Articolo e descrizione', mm: 68, forte: true },
+  { nome: 'Quantità', mm: 23, destra: true },
+  { nome: 'Listino', mm: 21, destra: true },
+  { nome: 'Condizioni', mm: 25 },
+  { nome: 'Netto unit.', mm: 21, destra: true },
+  { nome: 'Importo', mm: 24, destra: true, forte: true },
+]
+
+function totali(doc: ModuloAgenda, valori: [string, string][]) {
+  const h = valori.length * 7 + 7
+  doc.spazio(h)
+  const x = doc.destra - 91
+  doc.rett(x, doc.y, 91, h, rosa)
+  valori.forEach(([label, valore], i) => {
+    const finale = i === valori.length - 1
+    const y = doc.y + i * 7 + (finale ? 8.5 : 6.5)
+    if (finale && i) doc.rett(x + 4, y - 5.5, 83, 0.25, '#e1c4d2')
+    const colore = finale ? rubino : inchiostro
+    doc.testo(label, x + 4, y, finale ? 10 : 9, finale, colore)
+    doc.testo(valore, doc.destra - 4, y, finale ? 12 : 9, finale, colore, true, 47)
+  })
+  doc.y += h + 4
+}
+
+// Browser e riepilogo preparato sul server usano la stessa revisione già calcolata.
+// Campi espliciti: allegati e note private non entrano nella copia per il cliente.
+export function pdfBozza(b: BozzaSalvata, mandante: string, cliente = false) {
+  const c = b.calcolo, d = b.dati, cl = c.cliente
+  if (cliente && !riepilogoConsentito(b)) throw Error('Verifica i prezzi e le quantità minime della bozza.')
+  const ref = 'B-' + b.numero + '  /  Rev. ' + b.revisione
+  const doc = new ModuloAgenda({
+    titolo: cliente ? 'RIEPILOGO ORDINE RACCOLTO' : 'BOZZA DI COLLAUDO',
+    sezione: cliente ? 'AGENDA   /   COPIA CLIENTE' : 'AGENDA   /   USO INTERNO',
+    riferimento: ref, data: dateIt(d.data_ordine),
+    piede: cliente ? 'In attesa di accettazione della mandante  ·  ' + ref : 'COLLAUDO  ·  Non valido come ordine definitivo  ·  ' + ref,
+  })
+  doc.coppia(['Cliente  /  ' + cl.codice, cl.nome], ['Mandante', mandante], true)
+  doc.coppia(['Indirizzo cliente', [cl.indirizzo, [cl.cap, cl.citta, cl.provincia].filter(Boolean).join(' ')].filter(Boolean).join(', ')],
+    ['Pagamento', cl.pagamento])
+  doc.coppia(['Riferimento', d.riferimento], ['Tipo ordine', d.tipo_ordine])
+  doc.coppia(['Consegna', d.consegna], ['Listino', d.anno_listino + '  ·  EUR'])
+  doc.coppia(['Destinatario', d.destinatario], ['Destinazione', d.indirizzo_destinazione])
+  doc.y += 2
+  doc.tabella(colonne, c.righe.map(r => [
+    [r.codice, r.descrizione, ...(!cliente ? [priceSource(r.fonte)] : []),
+      ...(r.sotto_minima ? ['Minimo ' + numeroIt(r.minima, 0, 3) + ' ' + r.um] : [])],
+    numeroIt(r.quantita, 0, 3) + ' ' + r.um, numeroIt(r.listino, 3, 6),
+    r.sconto.replace(/(\d)\.(\d)/g, '$1,$2') || '—', numeroIt(r.netto, 3, 6), numeroIt(r.importo, 2),
+  ]), 8.5, cliente ? 47 : 38)
+  totali(doc, [['Somma righe', denaro(c.lordo, 'EUR')], ['Sconto di testata', numeroIt(c.sconto_testata, 0, 3) + '%'],
+    ['Imponibile', denaro(c.imponibile, 'EUR')]])
+  if (!c.minime_rispettate) doc.paragrafo('Quantità minime non rispettate. Bozza non pronta per l’inoltro.', rubino)
+  if (!cliente && d.note?.trim()) {
+    doc.spazio(8 + Math.min(50, doc.righe(d.note, doc.larghezza, 9).length * 9 * 0.47))
+    doc.sezione('Note interne')
+    doc.paragrafo(d.note, inchiostro, 9)
+  }
+  if (cliente) doc.paragrafo('Importi in euro, IVA esclusa. Verificare articoli, quantità e destinazione. L’ordine è soggetto all’accettazione della mandante.')
+  return doc.fineDocumento()
+}
+
+type OrdineArchivio = {
+  numero: string; codice_cliente: string; ragione_sociale: string | null; valuta: string
+  imponibile: string; data_ordine?: string; stato?: string
+}
+
+export function pdfStorico(d: OrdineArchivio, mandante: string, righe: RigaStorica[]) {
+  if (!d.data_ordine || !righe.length) throw Error('Dati insufficienti per il documento storico.')
+  const doc = new ModuloAgenda({
+    titolo: 'ORDINE IN ARCHIVIO', sezione: 'AGENDA   /   STORICO ORDINI', riferimento: 'N. ' + d.numero,
+    data: dateIt(d.data_ordine), piede: 'Copia di consultazione  ·  Valori del documento archiviato  ·  N. ' + d.numero,
+  })
+  doc.coppia(['Cliente' + (d.codice_cliente ? '  /  ' + d.codice_cliente : ''), d.ragione_sociale || '—'], ['Mandante', mandante], true)
+  doc.coppia(['Stato in archivio', d.stato === 'storico_non_classificato' ? 'Storico da verificare' : (d.stato ?? '').replaceAll('_', ' ')],
+    ['Valuta', d.valuta])
+  doc.y += 2
+  doc.tabella(colonne, righe.map(r => [
+    [r.codice_snapshot, r.descrizione_snapshot], numeroIt(r.quantita, 0, 6) + ' ' + r.um,
+    numeroIt(r.listino_unitario, 3, 6), scontoRigaStorica(r), numeroIt(r.netto_unitario, 3, 6), numeroIt(r.importo, 2),
+  ]), 8.5, 32)
+  totali(doc, [['Imponibile', denaro(d.imponibile, d.valuta)]])
+  doc.paragrafo('Valori e imponibile provengono dall’archivio. Gli eventuali sconti indicati come calcolati esprimono la differenza tra listino e netto unitario.')
+  return doc.fineDocumento()
 }

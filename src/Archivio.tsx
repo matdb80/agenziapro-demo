@@ -8,13 +8,14 @@ import OrderEntry,{type Origine} from './OrderEntry'
 import {daArchivio,scontoRigaStorica,type RigaStorica as Riga} from './lib/storico'
 import {type BozzaSalvata} from './lib/bozze'
 import {Fragment,useEffect,useRef,useState} from 'react'
-import {ChevronDown,ChevronUp,Search,History} from 'lucide-react'
+import {ChevronDown,ChevronUp,Search,History,Download} from 'lucide-react'
 import {dateIt} from './lib/order-entry'
 type Doc={collegati?:{id:string;numero:string;valuta:string}[]|null;cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
 type Props={bloccaNavigazione:(locked:boolean)=>void;mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;bozze:boolean;sconto_manuale:boolean;clienti:boolean;articoli:boolean};request:<T>(path:string,init?:RequestInit)=>Promise<T>}
 const prezzo=(s:string,min:number)=>Number(s).toLocaleString('it-IT',{minimumFractionDigits:min,maximumFractionDigits:min===2?2:6})
 const errore=(e:unknown)=>e instanceof Error?e.message:'Consultazione non disponibile'
 function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props['mandante'];doc:Doc;id:string;numero:string;request:Props['request'];valuta:string;riordina?:(rows:Riga[])=>void}){
+ const [errorePdf,segnalaPdf]=useState('')
  const [vendite,storico]=useState<Riga>()
  const [scheda,apri]=useState<Riga>()
  const ultimo=useRef<HTMLButtonElement>(null)
@@ -25,9 +26,21 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
   void request<{dati:Riga[];originali?:OriginaleOrdine[]}>('/api/ordini/'+id+'/righe').then(r=>{if(live){set(r.dati);mostraOriginali(r.originali??[])}}).catch(e=>{if(live)fail(errore(e))})
   return()=>{live=false}
  },[id,request])
+ async function scarica(){
+  if(!rows?.length||doc.id!==id||!doc.data_ordine)return
+  segnalaPdf('')
+  try{
+   const {pdfStorico}=await import('./lib/pdf-bozza')
+   const {nomeFile}=await import('./lib/pdf-agenda')
+   pdfStorico(doc,mandante.nome,rows).save('Agenda-Ordine-'+nomeFile(numero)+'-'+doc.data_ordine+'.pdf')
+  }catch(e){segnalaPdf(errore(e))}
+ }
  return <tr className="ap-inline" id={'righe-'+id}><td colSpan={6}>
   <div className="ap-actions"><strong>Ordine {numero} · Righe ordine ({rows?.length??'…'}) · Originale</strong><Promemoria origine={{tipo:'ordine',id}} label={'ordine '+numero}/>
+  {doc.id===id&&doc.data_ordine&&!!rows?.length&&<button type="button" className="ap-secondary" onClick={()=>void scarica()}>
+   <Download size={16}/> PDF ordine storico</button>}
   {riordina&&!!rows?.length&&<button type="button" className="ap-primary" onClick={()=>riordina(rows)}>Crea nuova bozza</button>}</div>
+  {errorePdf&&<p role="alert" className="ap-error">{errorePdf}</p>}
   <StoricoOriginali originali={originali} ordine={id} mandante={mandante.id} request={request}/>
   {riordina&&!!rows?.length&&<p className="ap-muted">Copia articoli e quantità con la data di oggi. La nuova bozza usa le condizioni attuali e lascia invariato l’originale.</p>}
   {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:

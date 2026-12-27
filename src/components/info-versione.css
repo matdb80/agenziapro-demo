@@ -1,0 +1,51 @@
+.ap-user .iv-apri{flex:none;font-weight:650;font-size:13px;gap:6px;min-width:38px;min-height:39px}
+.ap-user .iv-apri:hover{background:var(--at-chiaro)}
+.ap-top .ap-user-name{max-width:16vw;overflow-wrap:anywhere}
+.iv-dialog.ap-dialog{max-width:min(660px,calc(100vw - 24px))!important;height:min(740px,90dvh);max-height:94dvh;gap:16px!important;padding:22px;overflow:hidden}
+.iv-dialog>*{min-width:0}
+.iv-testa{padding-right:28px}
+.iv-testa [data-slot=dialog-title]{font-size:21px;line-height:1.2}
+.iv-testa [data-slot=dialog-description]{margin-top:4px;color:#596473}
+.iv-corrente{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-radius:10px;padding:13px 15px;background:var(--at-chiaro);color:var(--at-testo);font-size:13px}
+.iv-corrente strong{font-size:18px}
+.iv-corrente button,.iv-cerca button{display:inline-flex;align-items:center;justify-content:center;color:var(--at-testo);gap:7px;min-width:34px;min-height:34px}
+.iv-corrente button{padding:7px 10px;border-radius:7px;background:white;font-weight:650}
+.iv-corrente button:hover{color:var(--at-forte);box-shadow:0 1px 5px #0001}
+.iv-corrente label,.iv-corrente input{width:100%}
+.iv-filtro{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.iv-filtro h3{font-size:16px;font-weight:700}
+.iv-cerca{display:flex;align-items:center;gap:6px;border:1px solid #ccd3dc;min-width:0;border-radius:8px;padding:0 3px 0 10px;color:#566071}
+.iv-cerca:focus-within{outline:2px solid var(--at-forte)}
+.ap-dialog .iv-cerca input{background:none;flex:1;padding:8px 0;border:none;min-width:0;width:210px;color:#252633}
+.ap-dialog .iv-cerca input:focus{box-shadow:none;border:0;outline:0}
+.iv-elenco{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;border-top:1px solid #dee4ea;padding-bottom:24px}
+.iv-elenco details{border-bottom:1px solid #e6e9ed}
+.iv-elenco summary{display:flex;align-items:center;gap:13px;cursor:pointer;list-style:none;padding:14px 6px}
+.iv-elenco summary::-webkit-details-marker{display:none}
+.iv-elenco summary:focus-visible{outline-offset:-2px!important}
+.iv-elenco summary:hover{background:var(--at-base)}
+.iv-elenco summary svg{flex:none;color:var(--at-forte)}
+.iv-elenco details[open] summary svg{transform:rotate(180deg)}
+.iv-numero{flex:none;min-width:42px;text-align:center;padding:5px;border-radius:6px;font-size:13px;font-weight:700;background:var(--at-chiaro);color:var(--at-testo)}
+.iv-nota{display:grid;gap:3px;flex:1;line-height:1.35;font-size:15px}
+.iv-nota small{color:#5d6877;font-size:12px}
+.iv-elenco ul{margin:-1px 22px 14px 76px;list-style:disc;font-size:14px;line-height:1.5;color:#394454}
+.iv-elenco li+li{margin-top:6px}
+.iv-elenco li::marker{color:var(--at-forte)}
+.iv-vuoto{padding:24px 12px;color:#596473;text-align:center}
+@media(max-width:1180px){.iv-apri span{display:none}}
+@media(max-width:1050px){.ap-shell[data-aptema] .ap-user-name{display:none}}
+@media(max-width:555px){
+  .iv-dialog.ap-dialog{height:94dvh;gap:11px!important;padding:15px}
+  .iv-corrente{gap:6px;padding:10px;font-size:12px}
+  .iv-corrente button span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .iv-filtro{display:grid;gap:8px}
+  .iv-cerca{width:100%}
+  .ap-dialog .iv-cerca input{width:100%;font-size:16px}
+  .iv-elenco summary{padding:12px 3px;gap:8px}
+  .iv-nota{font-size:14px}
+  .iv-elenco ul{margin:0 5px 13px 20px}
+  .iv-elenco{padding-bottom:50px}
+}
+@media(max-width:370px){.ap-shell[data-aptema] .ap-context>svg{display:none}.ap-top .ap-context select{max-width:36vw}}
+@media(max-height:500px){.iv-dialog.ap-dialog{overflow:auto}.iv-dialog .iv-elenco{flex:none;overflow:visible}}

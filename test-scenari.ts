@@ -1,5 +1,6 @@
 // Verifica automatica dei criteri di accettazione (KNOWLEDGE §8, §9, §4-§5)
 import { generaSeed } from '@/lib/seed'
+import { cercaRilasci, dataRilascio, rilasci } from '@/lib/rilasci'
 import { applicaScontoManuale, calcolaRiga, ricalcolaOrdine, problemiInoltro, statoPromo } from '@/lib/pricing'
 import { oggiISO } from '@/lib/format'
 import type { Cliente, Ordine } from '@/types'
@@ -12,6 +13,20 @@ function check(nome: string, cond: boolean, dettaglio = '') {
   if (cond) console.log(`  OK   ${nome}`)
   else { console.log(`  FAIL ${nome} ${dettaglio}`); falliti++ }
 }
+
+console.log('== Info versione ==')
+check('registro in ordine e senza numeri mancanti', rilasci.every((r,i) =>
+  r.numero === rilasci.length - i && (i === 0 || r.data <= rilasci[i-1].data)))
+check('titoli, note e date validi', rilasci.every(r => r.titolo.trim() && r.note.length &&
+  r.note.every(t => t.trim()) && new Date(r.data).toISOString().slice(0,10) === r.data))
+check('solo il rilascio corrente attende il codice di compilazione', rilasci.every((r,i) =>
+  i === 0 ? !r.codice : /^[0-9a-f]{7}$/.test(r.codice)))
+check('data del rilascio indipendente dal fuso', dataRilascio('2026-12-27') === '27 dicembre 2026')
+check('ricerca con più parole e per codice', cercaRilasci('Outlook TEMI').some(r => r.numero === 32) &&
+  cercaRilasci('f456dcc')[0]?.numero === 32 && cercaRilasci('ace0001', 'ace0001')[0] === rilasci[0])
+check('filtro per versione, data e accenti', cercaRilasci('v2').length === 1 && cercaRilasci('2')[0]?.numero === 2 &&
+  cercaRilasci('quantita').length > 0 && cercaRilasci('16/12/2026').some(r => r.numero === 1))
+check('ricerca vuota e senza risultati', !cercaRilasci('qzx998').length && cercaRilasci('   ').length === rilasci.length)
 
 const db = generaSeed()
 const oggi = oggiISO()

@@ -12,6 +12,14 @@ Le mie mostra stato e ultima modifica delle tue segnalazioni. Nel Registro il ge
 
 Apri il dettaglio e scegli **Modifica segnalazione** per correggere tipo, criticità, titolo, descrizione o screenshot. L’autore e il gestore possono farlo solo su un ticket attivo in stato **Nuova**, mai esportato, senza avviso email inviato o in corso. Il sistema ricontrolla questi requisiti e la revisione al salvataggio. Il codice e i riferimenti di apertura restano invariati.
 
+## Ritiro personale
+
+In **Le mie**, apri il dettaglio e premi **Elimina segnalazione**. Controlla codice e titolo prima di confermare. Si applicano gli stessi vincoli della modifica, con una verifica ulteriore sull’autore. In caso di conflitto il sistema aggiorna l’elenco. Il ritiro è logico e mantiene testo e immagine archiviati come per la cancellazione del gestore. Per una segnalazione ancora in compilazione usa **Scarta**.
+
+Le due schede consultano lo stesso archivio. **Le mie** riguarda sempre il singolo autore. **Registro** comprende tutte le segnalazioni dell’agenzia e conserva i comandi amministrativi. Una segnalazione già presente in un file scaricato resta in quella copia.
+
+Applicare `db/migrations/022_ritiro_segnalazione.sql` dopo la 021 e prima del rilascio del server. La funzione effettua il controllo della revisione e ricontrolla i requisiti dopo il blocco della riga, condiviso con l’esportazione.
+
 ## Un file per ChatGPT
 
 1. Nel Registro premi **Seleziona tutte le mai esportate**. Il conteggio considera tutte le pagine e il comando azzera i filtri. La selezione da sola non registra un’esportazione.

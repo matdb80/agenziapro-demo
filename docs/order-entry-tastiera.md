@@ -25,12 +25,12 @@ ogni comando disponibile da tastiera è disponibile anche come pulsante.
 | F4 | Cliente / articolo / elenco documenti | Altri criteri cliente; scheda articolo con permessi; nuovo documento in elenco. |
 | F5 | Cliente / corpo ordine | Note e avvisi del cliente. |
 | Shift+F5 | Cliente | Storico ordini e riepilogo documenti di fatturazione per anno. |
-| F6 | Testata | Condizioni commerciali del documento. |
+| F6 | Testata | Condizioni attive del cliente alla data dell’ordine, anche con bozza vuota. Consulta particolarità, listino completo e promozioni. |
 | F7 | Corpo ordine | Inserisci riga nella posizione corrente. |
 | F8 | Corpo ordine | Rimuovi riga della bozza corrente, con salvaguardia da errore; mai cancella documenti storici. |
 | F9 | Maschera attiva | Elenco navigabile dei tasti disponibili. |
 | F10 | Maschera attiva | Conferma finestra; nell'ordine apre il riepilogo/conferma della bozza verificata lato server, poi salvataggio esplicito; mai inoltro. |
-| F11 | Corpo ordine | Ricerca nell'ordine corrente; alternativa cliccabile se riservato al browser. |
+| F11 | Corpo ordine | Cerca riga per codice, descrizione o famiglia. Invio apre la prima corrispondenza dando precedenza al codice esatto. Un clic sceglie l’occorrenza. La riga viene centrata ed evidenziata in verde, con il cursore sulla quantità o sul codice in sola lettura. |
 | Shift+F4 | Cliente | Apre scheda cliente / nuova anagrafica secondo permessi. |
 | Shift+F6 | Riga vuota | Richiama altro documento da cui copiare righe (funzione futura). |
 | Shift+F7 | Articolo | Storico ordini dello stesso articolo o di altri articoli della famiglia, per cliente o mandante. |

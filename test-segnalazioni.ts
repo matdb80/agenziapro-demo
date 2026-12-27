@@ -9,7 +9,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql','db/migrations/015_famiglie.sql','db/migrations/016_scheda_esportazioni.sql','db/migrations/019_modifica_segnalazioni.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/014_segnalazioni.sql','db/migrations/015_famiglie.sql','db/migrations/016_scheda_esportazioni.sql','db/migrations/019_modifica_segnalazioni.sql','db/migrations/022_ritiro_segnalazione.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -170,5 +170,29 @@ try{
  const elenco=await check<FileSegnalazioni>('esportazione filtrata ancora disponibile',scarica({modo:'elenco',criticita:'',stato:'in_lavorazione'}),200)
  assert.deepEqual(elenco.dati.map(r=>r.id),[altro.id])
  assert.equal(elenco.dati[0].esportazioni,1)
+ const ritira=(ticket:string,rev=1,who='reader')=>call(url,'PUT',who,{id:ticket,revisione:rev,azione:'ritira'})
+ await check('ritiro escluso dopo esportazione',ritira(id(965)),409)
+ await check('ritiro escluso dopo avviso',ritira(nuovo.id,2),409)
+ const daRitirare={...input,id:id(1010)}
+ await check('ticket da ritirare',post(daRitirare),201)
+ await check('ritiro personale vietato ad altro utente',ritira(daRitirare.id,1,'limited'),409)
+ await check('ritiro personale vietato al gestore non autore',ritira(daRitirare.id,1,'editor'),409)
+ await check('ritiro personale vietato ad altra agenzia',ritira(daRitirare.id,1,'other'),409)
+ await check('ritiro respinge revisione superata',ritira(daRitirare.id,2),409)
+ await check('autore non acquisisce cancellazione amministrativa',call(url,'PUT','reader',{id:daRitirare.id,azione:'cancella',revisione:1}),403)
+ await db.query('UPDATE agenzia.segnalazioni SET avviso_preso_il=now() WHERE id=$1',[daRitirare.id])
+ await check('ritiro escluso durante invio',ritira(daRitirare.id),409)
+ await db.query('UPDATE agenzia.segnalazioni SET avviso_preso_il=NULL WHERE id=$1',[daRitirare.id])
+ const primaRitiro=(await (await call(selezione)).json()).totale
+ await check('autore ritira senza permessi amministrativi',ritira(daRitirare.id),200)
+ assert.equal((await (await call(selezione)).json()).totale,primaRitiro-1)
+ assert.equal((await queue()).rows.length,0)
+ for(const path of [url,registro])assert.ok(!(await (await call(path,'GET',path===url?'reader':'editor')).json()).dati.some((x:{id:string})=>x.id===daRitirare.id))
+ await check('allegato ritirato non accessibile',call(url+'?id='+daRitirare.id,'GET','reader'),404)
+ await check('esportazione pendente esclude segnalazione ritirata',scarica({modo:'scelte',ids:[daRitirare.id]}),409)
+ await check('doppio ritiro evitato',ritira(daRitirare.id),409)
+ await check('nessuna ricreazione con vecchio identificativo',post(daRitirare),409)
+ await check('nuovo ticket preso in carico',call(url,'PUT','editor',{id:id(997),azione:'in_lavorazione',revisione:1}),200)
+ await check('ritiro escluso dopo presa in carico',ritira(id(997),2),409)
  console.log('SEGNALAZIONI: '+checks+' controlli superati')
 }finally{await db.close()}

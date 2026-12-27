@@ -1,27 +1,159 @@
-import {useEffect,useState} from 'react'
-import {ClipboardList,Users,Package,Archive,ArrowRight,Plus,FileText,CheckCircle2} from 'lucide-react'
-import {money,dateIt} from './lib/order-entry'
-type Section='home'|'archivi'|'clienti'|'articoli'|'bozze'
-type Props={mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;clienti:boolean;articoli:boolean;bozze:boolean};user:string;request:<T>(path:string)=>Promise<T>;onNavigate:(s:Section,newOrder?:boolean)=>void}
+import {useState} from 'react'
+import {ChartNoAxesCombined,FileText,ArrowRight,Plus,ArrowLeft} from 'lucide-react'
+import {dateIt,money} from './lib/order-entry'
+import {useRead} from './hooks/useRead'
+import type {Mandante} from './lib/mandanti'
+import './panoramica.css'
+
+type Props={mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean)=>void}
 type Draft={id:string;numero:number;cliente_nome:string;data_ordine:string;imponibile:number|string}
-export default function Dashboard({mandante,user,request,onNavigate}:Props){
- const [data,setData]=useState<{drafts:Draft[]|null;clienti:number|null;articoli:number|null;ordini:number|null}>({drafts:null,clienti:null,articoli:null,ordini:null})
- const [errors,setErrors]=useState(false)
- useEffect(()=>{
-   let alive=true;const q='?mandante='+encodeURIComponent(mandante.id)+'&limit=100'
-   const fetchData=async()=>{
-     const results=await Promise.allSettled([mandante.ordini?request<{dati:Draft[]}>('/api/bozze'+q):Promise.resolve(null),mandante.clienti?request<{dati:unknown[]}>('/api/clienti'+q):Promise.resolve(null),mandante.articoli?request<{dati:unknown[]}>('/api/articoli'+q):Promise.resolve(null),mandante.ordini?request<{dati:unknown[]}>('/api/ordini'+q):Promise.resolve(null)])
-     if(!alive)return
-     const value=<T,>(r:PromiseSettledResult<T>)=>r.status==='fulfilled'?r.value:null
-     setData({drafts:value(results[0])?.dati??null,clienti:value(results[1])?.dati.length??null,articoli:value(results[2])?.dati.length??null,ordini:value(results[3])?.dati.length??null});setErrors(results.some(r=>r.status==='rejected'))
-   };void fetchData();return()=>{alive=false}
- },[mandante,request])
- const cards=[{title:'Bozze registrate',amount:data.drafts?.length??null,icon:ClipboardList,section:'bozze' as const,visible:mandante.ordini},{title:'Clienti',amount:data.clienti,icon:Users,section:'clienti' as const,visible:mandante.clienti},{title:'Articoli a catalogo',amount:data.articoli,icon:Package,section:'articoli' as const,visible:mandante.articoli},{title:'Ordini storici',amount:data.ordini,icon:Archive,section:'archivi' as const,visible:mandante.ordini}]
- return <section className="ap-work"><div className="ap-page-heading"><div><div className="ap-eyebrow">Area commerciale / Panoramica</div><h1>Buon lavoro, {user}</h1><p>La tua operatività per {mandante.nome}.</p></div></div>
- <div className="ap-hero"><div><div className="ap-eyebrow">ORDER ENTRY</div><h2>Un ordine, pochi passaggi.</h2><p>Seleziona il cliente, inserisci i codici e lascia ad AgenziaPro il calcolo di prezzi e condizioni.</p>{mandante.bozze&&<button className="ap-hero-btn" onClick={()=>onNavigate('bozze',true)}><Plus size={19}/> Nuovo ordine <ArrowRight size={17}/></button>}</div><div className="ap-hero-art" aria-hidden="true"><div><ClipboardList size={58}/><span><CheckCircle2 size={26}/></span></div></div></div>
- {errors&&<p className="ap-error">Alcuni riepiloghi non sono disponibili. Le singole sezioni sono accessibili in base ai permessi.</p>}
- <div className="ap-kpis">{cards.filter(c=>c.visible).map(({title,amount,icon:Icon,section})=><button className="ap-kpi" key={section} onClick={()=>onNavigate(section)}><div><Icon size={20}/><ArrowRight size={16}/></div><strong>{amount===null?'—':amount>=100?'100+':amount}</strong><span>{title}</span></button>)}</div>
- <p className="ap-count-note">Conteggi dei primi 100 record accessibili per sezione; non rappresentano statistiche complete.</p>
- {mandante.ordini&&<div className="ap-panel"><div className="ap-panel-title"><FileText size={19}/> Ultime bozze salvate <button className="ap-text-btn ml-auto" onClick={()=>onNavigate('bozze')}>Tutte le bozze <ArrowRight size={15}/></button></div>{data.drafts?.length?<div className="ap-scroll"><table className="ap-table"><thead><tr><th>Documento</th><th>Cliente</th><th>Data</th><th>Imponibile</th></tr></thead><tbody>{data.drafts.slice(0,5).map(b=><tr key={b.id}><td><span className="ap-tag">B-{b.numero}</span></td><td>{b.cliente_nome}</td><td>{dateIt(b.data_ordine)}</td><td className="ap-num">{money(b.imponibile)}</td></tr>)}</tbody></table></div>:<div className="ap-empty"><FileText size={30}/>{data.drafts===null?'Riepilogo non ancora disponibile':'Nessuna bozza salvata'}</div>}</div>}
+type Totali={
+ oggi:string;dal:string;al:string;prima_dal:string;prima_al:string;valuta:string;valute:string[]
+ ordini:boolean;fatture:boolean;ordinato:string|null;precedente:string|null;numero:number;numero_prec:number
+ archivio:number;attivi:number;ultimo:string|null;fatturato:string|null;fatturato_prec:string|null;da_verificare:number
+}
+type Cliente={
+ id:string;codice_cliente:string;ragione_sociale:string;provincia:string;numero:number|null;ordinato:number|null
+ precedente:number|null;ultimo:string|null;medio:number|null;fatturato:number|null;prezzi:{um:string;prezzo:number}[]
+}
+type Report=Totali&{logo?:string|null;bozze?:number;totale:number;dati:Cliente[]}
+type Importo=number|string|null
+const importo=(n:Importo,v:string,dec=2)=>n==null?'—':Number(n).toLocaleString('it-IT',{minimumFractionDigits:dec,maximumFractionDigits:dec})+' '+(v==='EUR'?'€':v)
+const intero=(n:number)=>n.toLocaleString('it-IT')
+function Scostamento({oggi,prima}:{oggi:Importo;prima:Importo}){
+ if(oggi==null||Number(prima)<=0)return <span className="ap-muted">—</span>
+ const delta=(Number(oggi)/Number(prima)-1)*100
+ return <span className={'ap-var '+(delta<0?'neg':delta>0?'pos':'')}>{delta.toLocaleString('it-IT',{maximumFractionDigits:1,signDisplay:'exceptZero'})}%</span>
+}
+
+function Quadro({d,statistiche}:{d:Totali;statistiche:boolean}){
+ const anno=d.al.slice(0,4),prec=d.prima_al.slice(0,4)
+ const riferimento=d.fatturato_prec
+ return <div className="ap-panel ap-quadro">
+  <div className="ap-misure">
+   {d.ordini&&<>
+    <div><h2>Ordinato · {anno}</h2><small>1 gennaio – {dateIt(d.al)}</small>
+     <strong>{importo(d.ordinato,d.valuta)}</strong>
+     <div>{intero(d.numero)} {d.numero===1?'ordine':'ordini'} · {intero(d.attivi)} {d.attivi===1?'cliente':'clienti'}</div>
+    </div>
+    <div><h2>Ordinato · {prec}</h2><small>1 gennaio – {dateIt(d.prima_al)}</small>
+     <strong>{importo(d.precedente,d.valuta)}</strong>
+     <div>{intero(d.numero_prec)} {d.numero_prec===1?'ordine':'ordini'} {Number(d.precedente)>0&&d.ordinato!=null&&<> · <Scostamento oggi={d.ordinato} prima={d.precedente}/> nel {anno}</>}</div>
+    </div>
+   </>}
+   {!d.fatture&&<div><h2>Fatturato · {prec}</h2><small>Intero anno</small><strong>Non disponibile</strong><div>Consultazione fatture non abilitata</div></div>}
+   {d.fatture&&<div><h2>Fatturato · {prec}</h2><small>Intero anno</small>
+    <strong>{riferimento==null?'Non disponibile':importo(riferimento,d.valuta)}</strong>
+    <div>{riferimento==null?'Nessun documento verificato':Number(riferimento)>0&&d.ordinato!=null?
+     'Ordinato '+anno+' pari al '+(Number(d.ordinato)*100/Number(riferimento)).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'Imponibile verificato'}</div>
+   </div>}
+   {statistiche&&d.fatture&&<div><h2>Fatturato · {anno}</h2><small>1 gennaio – {dateIt(d.al)}</small>
+    <strong>{d.fatturato==null?'Non disponibile':importo(d.fatturato,d.valuta)}</strong>
+    <div>{d.fatturato==null?'Nessun documento verificato':'Al netto delle note di credito'}</div>
+   </div>}
+  </div>
+  <div className="ap-fonti">
+   {d.ordini&&<p>{d.ultimo&&<b>Ultimo ordine del periodo {dateIt(d.ultimo)}. </b>}Bozze escluse.
+    {d.archivio>0&&<> Ordini storici con stato da verificare nei due periodi · {intero(d.archivio)}. I confronti si basano sui soli dati caricati.</>}</p>}
+   {d.fatture&&<p>Fatturato su imponibili verificati, al netto delle note di credito.{d.da_verificare>0&&' Documenti esclusi in attesa di verifica o classificazione — '+d.da_verificare+'.'}</p>}
+  </div>
+ </div>
+}
+
+function Bozze({mandante,request,onNavigate,totale}:Props&{totale?:number}){
+ const {data,error}=useRead<{dati:Draft[]}>(request,'/api/bozze?mandante='+mandante.id+'&limit=5')
+ return <div className="ap-panel">
+  <div className="ap-panel-title"><FileText size={19}/> <h2>Bozze ordini</h2>{totale!==undefined&&<b className="ap-tag">{intero(totale)}</b>}
+   <button className="ap-text-btn ml-auto" onClick={()=>onNavigate('bozze')}>Tutte le bozze <ArrowRight size={15}/></button>
+  </div>
+  {error?<p role="alert" className="ap-error">{error}</p>:!data?<p className="ap-panel-head">Caricamento…</p>:
+   !data.dati.length?<div className="ap-empty">Nessuna bozza salvata</div>:
+   <div className="ap-scroll"><table className="ap-table">
+    <thead><tr><th>Ultime bozze</th><th>Cliente</th><th>Data</th><th className="ap-num">Imponibile</th></tr></thead>
+    <tbody>{data.dati.map(b=><tr key={b.id}><td><span className="ap-tag">B-{b.numero}</span></td><td>{b.cliente_nome}</td><td>{dateIt(b.data_ordine)}</td><td className="ap-num">{money(b.imponibile)}</td></tr>)}</tbody>
+   </table></div>}
+ </div>
+}
+
+function Tabella({r,offset,pagina,limit}:{r:Report;offset:number;pagina:(n:number)=>void;limit:number}){
+ const v=r.valuta
+ return <section className="ap-panel">
+  <div className="ap-panel-head"><h2><b>{intero(r.totale)} {r.totale===1?'cliente':'clienti'}</b></h2>
+   <div className="ap-actions">
+    <button className="ap-secondary" disabled={!offset} onClick={()=>pagina(offset-limit)}>Precedente</button>
+    <span>Pagina {offset/limit+1} di {Math.max(1,Math.ceil(r.totale/limit))}</span>
+    <button className="ap-secondary" disabled={offset+limit>=r.totale} onClick={()=>pagina(offset+limit)}>Successiva</button>
+   </div>
+  </div>
+  {!r.dati.length?<p className="ap-empty">Nessun cliente corrisponde ai filtri scelti.</p>:
+   <div className="ap-scroll ap-clienti-scroll" key={offset}>
+    <table className="ap-table ap-stat-clienti" aria-label="Indicatori per cliente">
+     <thead><tr><th>Cliente</th>
+      {r.ordini&&<><th>Ordini</th><th>Ordinato</th><th>Pari periodo {r.prima_al.slice(0,4)}</th><th>Var. %</th></>}
+      {r.fatture&&<th>Fatturato</th>}
+      {r.ordini&&<><th>Ordine medio</th><th>Prezzo medio</th><th>Ultimo ordine</th></>}
+     </tr></thead>
+     <tbody>{r.dati.map(c=><tr key={c.id}>
+      <td><strong>{c.ragione_sociale}</strong><small className="block ap-muted">{c.codice_cliente}{c.provincia&&' · '+c.provincia}</small></td>
+      {r.ordini&&<><td>{c.numero??0}</td><td><strong>{importo(c.ordinato,v)}</strong></td><td>{importo(c.precedente,v)}</td>
+       <td>{!c.numero&&Number(c.precedente)>0?<span className="ap-var neg">Fermo</span>:<Scostamento oggi={c.ordinato} prima={c.precedente}/>}</td></>}
+      {r.fatture&&<td>{importo(c.fatturato,v)}</td>}
+      {r.ordini&&<><td>{importo(c.medio,v)}</td>
+       <td>{c.prezzi.length?c.prezzi.map(p=><div key={p.um}>{importo(p.prezzo,v,3)} / {p.um}</div>):'—'}</td>
+       <td>{c.ultimo?dateIt(c.ultimo):'—'}</td></>}
+     </tr>)}</tbody>
+    </table>
+   </div>}
+  <div className="ap-fonti">I filtri della tabella lasciano invariati i totali della mandante. Il trattino indica un dato assente o non confrontabile.
+   {r.ordini&&' Il prezzo medio è la somma degli importi di riga divisa per le quantità, separatamente per unità di misura.'}</div>
+ </section>
+}
+
+export default function Dashboard(props:Props){
+ const {mandante,request,statistiche,onNavigate}=props
+ const [valuta,setValuta]=useState('EUR'),[al,setAl]=useState(''),[q,cerca]=useState(''),[termine,filtra]=useState('')
+ const [ordine,ordina]=useState(mandante.ordini?'ordinato':'fatturato'),[gruppo,seleziona]=useState('tutti'),[offset,pagina]=useState(0)
+ const limit=30
+ const params=new URLSearchParams({mandante:mandante.id,valuta})
+ if(statistiche){
+  if(al)params.set('al',al)
+  for(const [k,v] of Object.entries({q:termine,ordine,gruppo,limit,offset}))params.set(k,String(v))
+ }
+ const path=(statistiche?'/api/statistiche-clienti?':'/api/panoramica?')+params
+ const {data:d,error}=useRead<Report>(request,path)
+ const oggi=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome'}).format(new Date())
+ const opzioni=d?.valute??[valuta]
+ return <section className="ap-work ap-panoramica">
+  <header className="ap-page-heading">
+   <div className="ap-identita">
+    {d?.logo&&<img src={d.logo} alt={'Logo '+mandante.nome}/>}
+    <div>{statistiche?<button className="ap-back" onClick={()=>onNavigate('home')}><ArrowLeft size={16}/> Panoramica</button>:<div className="ap-eyebrow">Panoramica commerciale</div>}
+     <h1>{statistiche?'Statistiche clienti':mandante.nome}</h1>{statistiche&&<p>{mandante.nome}</p>}
+    </div>
+   </div>
+   <div className="ap-actions">
+    {statistiche&&<label className="ap-label">Dal 1° gennaio al<input type="date" min="2000-01-01" max={d?.oggi??oggi} value={al||d?.oggi||oggi}
+      onChange={e=>{if(e.target.validity.valid){setAl(e.target.value);pagina(0)}}}/></label>}
+    {opzioni.length>1&&<label className="ap-label">Valuta<select value={valuta} onChange={e=>{setValuta(e.target.value);pagina(0)}}>{opzioni.map(v=><option key={v}>{v}</option>)}</select></label>}
+    {!statistiche&&mandante.bozze&&<button className="ap-primary" onClick={()=>onNavigate('bozze',true)}><Plus size={18}/> Nuovo ordine</button>}
+   </div>
+  </header>
+  {d?<Quadro d={d} statistiche={statistiche}/>:error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Calcolo indicatori…</p>}
+  {statistiche?<><form className="ap-stat-filtri" onSubmit={e=>{e.preventDefault();filtra(q.trim());pagina(0)}}>
+    <label className="ap-label">Cliente<input type="search" value={q} maxLength={100} placeholder="Codice o ragione sociale" onChange={e=>{cerca(e.target.value);if(!e.target.value){filtra('');pagina(0)}}}/></label>
+    <button className="ap-primary">Cerca</button>
+    {mandante.ordini&&<label className="ap-label">Attività<select value={gruppo} onChange={e=>{seleziona(e.target.value);pagina(0)}}>
+     <option value="tutti">Tutti i clienti</option><option value="attivi">Con ordini</option><option value="fermi">Senza riordini rispetto all’anno scorso</option><option value="calo">Ordinato in calo</option>
+    </select></label>}
+    <label className="ap-label">Ordina per<select value={ordine} onChange={e=>{ordina(e.target.value);pagina(0)}}>
+     {mandante.ordini&&<><option value="ordinato">Ordinato più alto</option><option value="calo">Calo maggiore in valore</option><option value="ultimo">Ordine più recente</option><option value="frequenza">Numero di ordini</option></>}
+     {mandante.fatture&&<option value="fatturato">Fatturato più alto</option>}<option value="cliente">Ragione sociale</option>
+    </select></label>
+   </form>
+   {d&&<Tabella r={d} offset={offset} pagina={pagina} limit={limit}/>}</>:<>
+    {mandante.clienti&&(mandante.ordini||mandante.fatture)&&<button className="ap-stat-link" onClick={()=>onNavigate('statistiche')}>
+     <ChartNoAxesCombined size={25}/><span><b>Statistiche clienti</b><small>{mandante.ordini?'Confronta vendite, prezzi medi e frequenza degli ordini. Individua chi non ha riordinato.':'Consulta il fatturato verificato per cliente.'}</small></span><ArrowRight size={21}/></button>}
+    {mandante.ordini&&<Bozze {...props} totale={d?.bozze}/>}
+   </>}
  </section>
 }

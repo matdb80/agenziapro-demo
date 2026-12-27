@@ -81,7 +81,8 @@ function Pannello({request,autore,mandante,ctx,inizio,chiudi}:Props&{ctx:Contest
    {tab!=='nuova'&&<div hidden={!!ticket}>
     {aggiornata&&<p role="status" className="sg-conferma">{aggiornata}</p>}
     <Registro key={tab} request={request} admin={tab==='registro'} busy={busy} attendi={attendi}
-      apriModifica={t=>{salvata('');correggi(t)}} aggiornamento={aggiornata}/>
+      apriModifica={t=>{salvata('');correggi(t)}} aggiornamento={aggiornata}
+      rimossa={codice=>{salvata('');if(codice===ricevuta)conferma('')}}/>
    </div>}
    <div hidden={tab!=='nuova'}>
     {ricevuta?<div className="sg-success" role="status"><CheckCircle2 size={30}/><strong>Segnalazione {ricevuta} registrata</strong>
@@ -157,14 +158,14 @@ function Modulo({request,ctx,attivo,busy,attendi,ticket,annulla,completa,modific
        </div>
       </div>
       {erroreInvio&&<p role="alert" className="ap-error">{erroreInvio}</p>}
-      <div className="ap-actions"><button type="button" className="ap-secondary" onClick={annulla}>Annulla</button>
+      <div className="ap-actions"><button type="button" className="ap-secondary" onClick={annulla}>{ticket?'Annulla':'Scarta'}</button>
        <button className="ap-primary" disabled={busy||fotoBusy||!titolo.trim()||!descrizione.trim()}>{ticket?(busy?'Salvataggio…':'Salva modifiche'):(busy?'Invio…':'Invia segnalazione')}</button></div>
      </fieldset>
     </form>
 }
 
-function Registro({request,admin,busy,attendi,apriModifica,aggiornamento}:{
- request:Request;admin:boolean;busy:boolean;attendi:(v:boolean)=>void;apriModifica:(t:DaCorreggere)=>void;aggiornamento:string
+function Registro({request,admin,busy,attendi,apriModifica,aggiornamento,rimossa}:{
+ request:Request;admin:boolean;busy:boolean;attendi:(v:boolean)=>void;apriModifica:(t:DaCorreggere)=>void;aggiornamento:string;rimossa:(codice:string)=>void
 }){
  const [pagine,setPagine]=useState<string[]>([]),[stato,filtra]=useState(''),[priorita,seleziona]=useState('')
  const [seq,aggiorna]=useState(0),[risposta,mostra]=useState<{key:string;lista?:Elenco;errore?:string}>()
@@ -189,17 +190,19 @@ function Registro({request,admin,busy,attendi,apriModifica,aggiornamento}:{
   return()=>{corrente=false}
  },[request,key,path])
  function reset(){azzera();setPagine([]);esito('');fail('');aggiorna(n=>n+1)}
- async function modifica(t:Ticket,azione:Stato|'cancella'){
-  if(busy||!admin)return
+ async function modifica(t:Ticket,azione:Stato|'cancella'|'ritira'){
+  if(busy||(azione==='ritira'?admin||!t.modificabile:!admin))return
+  const elimina=azione==='ritira'||azione==='cancella'
+  if(azione==='ritira'&&!window.confirm('Eliminare '+codiceTicket(t.numero)+' «'+t.titolo+'»? La segnalazione sparirà da Le mie e dal Registro. Sarà esclusa da invii ed esportazioni. Testo e screenshot resteranno archiviati.'))return
   if(azione==='cancella'&&!window.confirm('Cancellare '+codiceTicket(t.numero)+'? Scomparirà dal registro, dalle segnalazioni personali e dalle esportazioni.'))return
   attendi(true);fail('');esito('')
   try{
    await request(url,params('PUT',{id:t.id,azione,revisione:t.revisione}))
-   if(azione==='cancella')azzera()
-   esito(codiceTicket(t.numero)+(azione==='cancella'?' cancellata.':' aggiornata.'))
+   if(elimina){azzera();rimossa(codiceTicket(t.numero))}
+   esito(codiceTicket(t.numero)+(elimina?' eliminata.':' aggiornata.'))
    if(lista?.dati.length===1&&pagine.length)setPagine(p=>p.slice(0,-1))
    aggiorna(n=>n+1)
-  }catch(e){fail(errore(e))}finally{attendi(false)}
+  }catch(e){fail(errore(e));if(elimina)aggiorna(n=>n+1)}finally{attendi(false)}
  }
  async function modificaDati(t:Ticket){
   if(busy||!t.modificabile)return
@@ -246,6 +249,7 @@ function Registro({request,admin,busy,attendi,apriModifica,aggiornamento}:{
   }catch(e){fail(errore(e))}finally{attendi(false)}
  }
  return <div className="sg-registro">
+  <small className="ap-muted">{admin?'Tutte le segnalazioni dell’agenzia. Qui puoi gestire lo stato e scaricare i file.':'Solo le tue segnalazioni. Puoi modificarle o eliminarle finché sono nuove, mai esportate e senza avviso email inviato o in corso.'}</small>
   <div className="sg-filters">
    <select aria-label="Filtra per stato" disabled={busy} value={stato} onChange={e=>{filtra(e.target.value);reset()}}><option value="">Tutti gli stati</option>{statoOptions}</select>
    <select aria-label="Filtra per criticità" disabled={busy} value={priorita} onChange={e=>{seleziona(e.target.value);reset()}}>
@@ -286,7 +290,10 @@ function Registro({request,admin,busy,attendi,apriModifica,aggiornamento}:{
      <p className="sg-description">{t.descrizione}</p>
      <small>Aggiornata il {data(t.aggiornata_il)}{admin&&t.criticita==='bloccante'?(t.avvisata?' · Email inviata':' · Avviso in attesa'):''}</small>
      {t.allegata&&<Allegato request={request} path={base+'&id='+t.id}/>}
-     {t.modificabile&&<button type="button" className="ap-secondary sg-modifica" disabled={busy} onClick={()=>void modificaDati(t)}><Pencil size={15}/> Modifica segnalazione</button>}
+     {t.modificabile&&<div className="sg-filters">
+      <button type="button" className="ap-secondary sg-modifica" disabled={busy} onClick={()=>void modificaDati(t)}><Pencil size={15}/> Modifica segnalazione</button>
+      {!admin&&<button type="button" className="ap-danger" disabled={busy} onClick={()=>void modifica(t,'ritira')}><Trash2 size={15}/> Elimina segnalazione</button>}
+     </div>}
      {admin&&<div className="sg-filters"><label className="ap-label">Stato<select aria-label="Stato" value={t.stato} disabled={busy} onChange={e=>void modifica(t,e.target.value as Stato)}>{statoOptions}</select></label>
       <button className="ap-danger" disabled={busy} onClick={()=>void modifica(t,'cancella')}><Trash2 size={15}/> Cancella</button></div>}
     </div>

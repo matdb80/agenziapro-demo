@@ -94,6 +94,13 @@ export async function segnalazioniApi(db:ScopedQuery,req:Request,url:URL,user:Re
  }
  if(req.method==='PUT'){
   const body=await req.json().catch(()=>null)
+  if(body&&typeof body==='object'&&'azione' in body&&body.azione==='ritira'){
+   const parsed=modifica.extend({azione:z.literal('ritira')}).safeParse(body)
+   if(!parsed.success)return fail('Richiesta di eliminazione non valida.')
+   const {id,revisione}=parsed.data
+   const r=(await db.query('SELECT agenzia.ritira_segnalazione($1,$2) AS revisione',[id,revisione])).rows[0]
+   return r?.revisione?json(r):fail('La segnalazione è cambiata o non è più eliminabile. Verifica l’elenco aggiornato.',409)
+  }
   if(body&&typeof body==='object'&&'azione' in body&&body.azione==='correggi'){
    const parsed=correzione.safeParse(body)
    if(!parsed.success)return fail('Controlla i campi e lo screenshot (massimo 300 KB).')

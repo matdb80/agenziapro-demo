@@ -1,3 +1,4 @@
+import {consultaCondizioni,indicatori} from './indicatori'
 import {movimentiArticolo} from './movimenti-articolo'
 import {campagneApi} from './campagne'
 import {segnalazioniApi} from './segnalazioni'
@@ -44,7 +45,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     if (url.pathname === '/health' && request.method === 'GET') return json({ status: 'ok' })
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
-    const aree = [...(authenticate?['/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
+    const aree = [...(authenticate?['/api/condizioni-cliente','/api/panoramica','/api/statistiche-clienti','/api/scheda-articolo','/api/campagne','/api/movimenti-articolo']:[]),'/api/repository','/api/email','/api/scaglioni','/api/me', '/api/mandanti', '/api/ordini', '/api/fatture', '/api/clienti','/api/articoli','/api/storico-articolo','/api/vendite-uniche','/api/listini-articolo','/api/storico-cliente']
     const ditta = /^\/api\/mandanti\/([^/]+)$/.exec(url.pathname)
     const scriviDitta=!!authenticate&&((!!ditta&&request.method==='PUT')||(url.pathname==='/api/mandanti'&&request.method==='POST'))
     const righe = /^\/api\/ordini\/([^/]+)\/righe$/.exec(url.pathname)
@@ -123,6 +124,9 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         const offset = url.searchParams.get('offset') ?? '0'
         if (!uuid.test(mandante) || !/^\d{1,3}$/.test(limit) || +limit < 1 || +limit > 100 ||
             !/^\d{1,6}$/.test(offset)) return json({ error: 'Parametri non validi' }, 400)
+        if(authenticate&&url.pathname==='/api/condizioni-cliente')return consultaCondizioni(db,user.agenzia_id,mandante,url.searchParams,+limit,+offset)
+        if(authenticate&&['/api/panoramica','/api/statistiche-clienti'].includes(url.pathname))
+          return indicatori(db,user.agenzia_id,mandante,url.searchParams,+limit,+offset,url.pathname==='/api/statistiche-clienti')
         if(authenticate&&url.pathname==='/api/campagne')return campagneApi(db,request,url,mandante,user)
         if(url.pathname==='/api/scaglioni'){
           const c=url.searchParams.get('cliente')??'',a=url.searchParams.get('articolo')??''

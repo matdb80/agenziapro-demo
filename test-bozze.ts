@@ -17,7 +17,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
   for(const p of permissions)await db.query('INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,$4)',[ag,us,m,p])
@@ -72,6 +72,58 @@ try{
  const activity='/api/storico-cliente?mandante='+ma+'&cliente='+id(41)+'&anno=2026'
  const onlyOrders=await check<{ordini:unknown[];fatture:unknown}>('storico cliente senza diritto fatture',call(activity),200);assert.equal(onlyOrders.ordini.length,1);assert.equal(onlyOrders.fatture,null)
  await db.query("INSERT INTO agenzia.abilitazioni VALUES ($1,$2,$3,'fatture.leggi')",[a,u,ma])
+ const condizioni='/api/condizioni-cliente?mandante='+ma+'&cliente='+id(41)+'&data=2026-01-01&anno=2026'
+ type Cond={totale:number;cliente:{sconto_riga:number};dati:{codice:string;base:number;regole:{tipo:string;famiglia:string}[];fasce:{valore:number}[]}[]}
+ await check('F6 negato senza permessi cliente e articoli',call(condizioni,'GET','reader'),403)
+ await check('F6 isola il cliente',call(condizioni.replace(id(41),id(42))),404)
+ await check('F6 isola la mandante',call(condizioni.replace(ma,mb)),403)
+ await check('F6 rifiuta data non valida',call(condizioni.replace('01-01','02-30')),400)
+ const tutti=await check<Cond>('F6 include codici fuori bozza',call(condizioni),200)
+ assert.equal(tutti.cliente.sconto_riga,10);assert.equal(tutti.totale,3)
+ assert.deepEqual(tutti.dati.map(r=>r.codice),['0001-A','0002-A','0003-A'])
+ assert.equal(tutti.dati[1].base,6.003)
+ const off=await check<Cond>('promo valide alla data iniziale',call(condizioni+'&vista=promo'),200)
+ assert.equal(off.totale,2)
+ assert.equal((await check<Cond>('escluse promo scadute',call(condizioni.replace('2026-01-01','2027-01-01')+'&vista=promo'),200)).totale,0)
+ const page=await check<Cond>('F6 listino paginato',call(condizioni+'&vista=listino&limit=1&offset=2'),200)
+ assert.equal(page.totale,3);assert.equal(page.dati[0].codice,'0003-A')
+ await db.query("INSERT INTO agenzia.condizioni_riga(agenzia_id,mandante_id,cliente_id,famiglia,tipo,valore,dal,al) VALUES($1,$2,$3,'Famiglia prova 1','speciale_pct',4,'2026-01-01','2026-01-01')",[a,ma,id(41)])
+ await db.query("INSERT INTO agenzia.scaglioni VALUES ($1,$2,$3,$4,1,$5)",[a,ma,id(41),id(81),JSON.stringify([{soglia:4,tipo:'extra',valore:7}])])
+ const famiglie=await check<Cond>('F6 filtro famiglia e scaglioni',call(condizioni+'&q=prova%201'),200)
+ assert.equal(famiglie.totale,2);assert.equal(famiglie.dati[0].fasce[0].valore,7)
+ assert.ok(famiglie.dati.every(d=>d.regole.some(r=>r.famiglia==='Famiglia prova 1')))
+ await db.query('DELETE FROM agenzia.scaglioni WHERE cliente_id=$1',[id(41)])
+ await db.query("DELETE FROM agenzia.condizioni_riga WHERE famiglia='Famiglia prova 1'")
+ const pan='/api/panoramica?mandante='+ma,stat='/api/statistiche-clienti?mandante='+ma
+ await check('panoramica senza sessione negata',call(pan,'GET',''),401)
+ await check('panoramica isolata per mandante',call(pan.replace(ma,mb)),403)
+ await check('statistiche senza lettura clienti negate',call(stat,'GET','reader'),403)
+ await check('statistiche ordinamento non valido',call(stat+'&ordine=altro'),400)
+ const lettore=await check<{fatture:boolean;fatturato:null;fatturato_prec:null}>('panoramica senza fatture',call(pan,'GET','reader'),200)
+ assert.equal(lettore.fatture,false);assert.equal(lettore.fatturato,null);assert.equal(lettore.fatturato_prec,null)
+ await db.query(`INSERT INTO agenzia.ordini(agenzia_id,mandante_id,cliente_mandante_id,numero,data_ordine,stato,valuta,imponibile)
+ SELECT $1,$2,$3,n,d::date,s,v,x FROM (VALUES
+ ('P','2023-02-28','inoltrato','EUR',100),('PO','2023-03-01','inoltrato','EUR',200),
+ ('C','2024-02-29','storico_non_classificato','EUR',140),('D','2024-02-01','bozza','EUR',300),
+ ('U','2024-02-01','inoltrato','USD',700),('F','2024-03-01','inoltrato','EUR',500)) t(n,d,s,v,x)`,[a,ma,id(41)])
+ await db.query(`INSERT INTO agenzia.righe_ordine(agenzia_id,mandante_id,ordine_id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,netto_unitario,importo)
+ SELECT agenzia_id,mandante_id,id,pos,'T','Test',q,um,30,imp/q,imp FROM agenzia.ordini CROSS JOIN
+ (VALUES (1,2,'pz',20),(2,4,'pz',100),(3,1,'kg',20)) t(pos,q,um,imp) WHERE numero='C'`)
+ await db.query(`INSERT INTO agenzia.documenti_fatturazione(agenzia_id,mandante_id,cliente_mandante_id,chiave_sorgente,numero,data_documento,natura,valuta,imponibile,verificato)
+ SELECT $1,$2,$3,n,n,d::date,t,'EUR',x,ok FROM (VALUES
+ ('AA','2023-12-31','fattura',200,true),('BB','2024-02-20','fattura',150,true),
+ ('CC','2024-02-29','nota_credito',10,true),('DD','2024-02-01','nota_credito',-5,true),
+ ('EE','2024-02-01','da_classificare',40,true),('FF','2024-01-01','fattura',45,false)) z(n,d,t,x,ok)`,[a,ma,id(41)])
+ type Stat={totale:number;numero:number;precedente:string;ordinato:string;fatturato:string;fatturato_prec:string;prima_al:string;da_verificare:number;dati:{prezzi:{um:string;prezzo:number}[];medio:number}[]}
+ const stats=await check<Stat>('pari periodo bisestile, note di credito, esclusioni e prezzo per UM',call(stat+'&al=2024-02-29'),200)
+ assert.equal(stats.prima_al,'2023-02-28');assert.equal(stats.numero,1);assert.equal(+stats.ordinato,140);assert.equal(+stats.precedente,100)
+ assert.equal(+stats.fatturato,135);assert.equal(+stats.fatturato_prec,200);assert.equal(stats.da_verificare,2)
+ assert.equal(stats.dati[0].medio,140);assert.deepEqual(stats.dati[0].prezzi,[{um:'kg',prezzo:20},{um:'pz',prezzo:20}])
+ assert.equal(+(await check<Stat>('valute separate',call(stat+'&al=2024-02-29&valuta=USD'),200)).ordinato,700)
+ assert.equal((await check<Stat>('filtri clienti in calo',call(stat+'&al=2024-02-29&gruppo=calo'),200)).totale,0)
+ await db.query("DELETE FROM agenzia.righe_ordine WHERE descrizione_snapshot='Test'")
+ await db.query("DELETE FROM agenzia.ordini WHERE data_ordine<'2025-01-01'")
+ await db.query("DELETE FROM agenzia.documenti_fatturazione WHERE data_documento<'2025-01-01'")
  const find=async(kind:string,q:string,n:number)=>{
   const page=await check<{dati:unknown[]}>(kind+' filtro '+q,call('/api/'+kind+'?mandante='+ma+'&q='+encodeURIComponent(q)),200)
   assert.equal(page.dati.length,n)

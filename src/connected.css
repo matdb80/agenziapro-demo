@@ -294,3 +294,33 @@
  .ap-scheda-strumenti{grid-template-columns:auto minmax(0,1fr);align-items:start;gap:24px}
  .ap-scheda-strumenti .ap-direction{margin-top:22px}
 }
+
+/* F11: distinguere la corrispondenza anche al passaggio del mouse. */
+.ap-lines tbody tr.ap-found-row>td{background:#e5f4eb;color:#174e35}
+.ap-lines tbody tr.ap-found-row>td:first-child{box-shadow:inset 4px 0 var(--agenda-green);font-weight:750}
+.ap-lines .ap-found-row input:focus{border-color:var(--agenda-green);box-shadow:0 0 0 3px #c2e8d0}
+.ap-find-list{display:grid;overflow:auto;gap:6px;max-height:54vh}
+.ap-find-list button{justify-content:flex-start;text-align:left;overflow-wrap:anywhere}
+.ap-find-list button strong{flex:none}
+.ap-cond-generali,.ap-cond-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ap-cond-generali,.ap-cond-empty{padding:14px;background:#eef5f8;border-radius:8px;gap:8px 24px;font-size:14px}
+.ap-cond-filters input{flex:1 1 220px}
+.ap-cond-scroll{min-height:110px}
+.ap-cond th{position:sticky;top:0}
+.ap-cond td:first-child,.ap-cond td:last-child{white-space:normal;overflow-wrap:anywhere;min-width:170px;max-width:320px}
+.ap-cond td:last-child div+div{margin-top:5px;border-top:1px solid #e4ecf1;padding-top:5px}
+.ap-cond td small{font-size:12px}
+.ap-cond td:first-child strong{color:var(--agenda-blue)}
+@media(max-width:680px){
+ .ap-dialog:has(.ap-cond-filters){padding:16px;max-height:94dvh;gap:9px!important}
+ .ap-cond-filters input{flex-basis:100%}
+ .ap-cond-filters button{flex:1;padding:5px;font-size:12px}
+ .ap-cond-scroll{min-height:175px}
+ .ap-cond thead{display:none}
+ .ap-cond tbody,.ap-cond{display:block}
+ .ap-cond tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:2px solid #c7dce5}
+ .ap-cond td:first-child,.ap-cond td:last-child{grid-column:1/-1;max-width:none}
+ .ap-cond td.ap-num{text-align:left}
+ .ap-cond td:nth-child(2)::before,.ap-cond td:nth-child(3)::before{content:"Listino";display:block;color:var(--ap-muted);font-size:12px}
+ .ap-cond td:nth-child(3)::before{content:"Netto base"}
+}

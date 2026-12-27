@@ -1,7 +1,10 @@
+import {leggiOriginali,scaricaOriginale,schemaOriginali} from './originali'
+import {MAX_POST_BOZZA} from '../src/lib/originali'
 import {gestioneUtenti} from './utenti'
 import {areaPromemoria} from './area-promemoria'
 import {promemoriaApi} from './promemoria'
 import {preferiti} from './preferiti'
+import {aspettoProfilo} from './aspetto'
 import {consultaCondizioni,indicatori} from './indicatori'
 import {movimentiArticolo} from './movimenti-articolo'
 import {campagneApi} from './campagne'
@@ -50,6 +53,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const accesso=!!authenticate&&url.pathname==='/api/accesso'&&request.method==='POST'
     const utenti=!!authenticate&&url.pathname==='/api/utenti'
     const area=!!authenticate&&url.pathname==='/api/miei-promemoria'
+    const aspetto=!!authenticate&&url.pathname==='/api/aspetto'
     const link=!!authenticate&&url.pathname==='/api/preferiti'
     const segnalazioni=!!authenticate&&url.pathname==='/api/segnalazioni'
     const pagamenti=!!authenticate && url.pathname==='/api/pagamenti'
@@ -61,11 +65,12 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
     const clienti = url.pathname === '/api/clienti' || !!scheda
     const articoli = url.pathname === '/api/articoli'
     const bozza = /^\/api\/bozze\/([0-9a-f-]{36})$/i.exec(url.pathname)
-    const bozze = url.pathname==='/api/bozze'||!!bozza||url.pathname==='/api/bozze/calcola'
+    const originale = authenticate && /^\/api\/bozze\/([0-9a-f-]{36})\/originali\/([0-9a-f-]{36})$/i.exec(url.pathname)
+    const bozze = url.pathname==='/api/bozze'||!!originale||!!bozza||url.pathname==='/api/bozze/calcola'
     const calcola = url.pathname==='/api/bozze/calcola'&&request.method==='POST'&&!!authenticate
     const writeBozza=!!authenticate&&url.pathname==='/api/bozze'&&request.method==='POST'
-    const write = accesso||(utenti&&['POST','PUT'].includes(request.method))||(area&&request.method==='PUT')||(link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/promemoria','/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
-    if (!accesso && !utenti && !area && !link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
+    const write = accesso||(aspetto&&request.method==='PUT')||(utenti&&['POST','PUT'].includes(request.method))||(area&&request.method==='PUT')||(link&&(request.method==='POST'||request.method==='PUT'))||(!!authenticate&&url.pathname==='/api/campagne'&&request.method==='POST')||(segnalazioni&&(request.method==='POST'||request.method==='PUT'))||(pagamenti&&request.method==='POST')||scriviDitta||(!!authenticate&&['/api/promemoria','/api/email','/api/repository'].includes(url.pathname)&&request.method==='POST')||(!!authenticate&&url.pathname==='/api/scaglioni'&&request.method==='PUT')||(!!authenticate && clienti && ((!scheda && request.method==='POST') || (!!scheda && request.method==='PUT')))||writeBozza
+    if (!accesso && !aspetto && !utenti && !area && !link && !segnalazioni && !pagamenti && !aree.includes(url.pathname) && !(ditta&&authenticate) && !righe && !scheda&&!bozze) return json({ error: 'Non trovato' }, 404)
     if (request.method !== 'GET' && !write&&!calcola) return json({ error: 'Metodo non consentito' }, 405)
     try {
       const header = request.headers.get('authorization') ?? ''
@@ -83,6 +88,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         if(accesso)return json({...user,profilo:(await db.query('SELECT agenzia.profilo_corrente() AS profilo')).rows[0].profilo})
         if(utenti)return gestioneUtenti(db,request)
         if(area)return areaPromemoria(db,request,url,user)
+        if(aspetto)return aspettoProfilo(db,request,user)
         if(link)return preferiti(db,request,user)
         if(segnalazioni)return segnalazioniApi(db,request,url,user)
         if (url.pathname === '/api/me') return json(user)
@@ -117,7 +123,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         }
         if (righe) {
           if (!uuid.test(righe[1])) return json({ error: 'Identificativo non valido' }, 400)
-          const order = await db.query('SELECT id FROM agenzia.ordini WHERE id=$1', [righe[1]])
+          const order = await db.query('SELECT id,mandante_id FROM agenzia.ordini WHERE id=$1', [righe[1]])
           if (!order.rows.length) return json({ error: 'Ordine non trovato' }, 404)
           const result = await db.query(
             authenticate?`SELECT r.id,r.posizione,coalesce(r.articolo_id,a.id) AS articolo_id,
@@ -131,7 +137,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
             'SELECT id,posizione,codice_snapshot,descrizione_snapshot,quantita,um,listino_unitario,sconti_sequenza,netto_unitario,importo FROM agenzia.righe_ordine WHERE ordine_id=$1 ORDER BY posizione',
             [righe[1]],
           )
-          return json({ dati: result.rows })
+          const allegati = authenticate ? await leggiOriginali(db,righe[1],String(order.rows[0].mandante_id)) : undefined
+          return json({ dati: result.rows, originali: allegati })
         }
         const mandante = url.searchParams.get('mandante') ?? ''
         const limit = url.searchParams.get('limit') ?? '50'
@@ -230,22 +237,33 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
         if(bozze){
           const allowed=await db.query("SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AS consentito",[user.agenzia_id,mandante])
           if(!allowed.rows[0]?.consentito)return json({error:'Accesso negato'},403)
+          if(originale){
+            if(!uuid.test(originale[1])||!uuid.test(originale[2]))return json({error:'Identificativo non valido'},400)
+            const file=await scaricaOriginale(db,originale[1],mandante,originale[2])
+            return file?json(file):json({error:'Originale non trovato per questo ordine.'},404)
+          }
           if(writeBozza||calcola){
             const auth=await db.query('SELECT agenzia.puo_compilare_bozza($1,$2) AS consentito',[user.agenzia_id,mandante])
             if(!auth.rows[0]?.consentito)return json({error:'Compilazione non autorizzata'},403)
             if(!(request.headers.get('content-type')??'').startsWith('application/json'))return json({error:'Formato non valido'},415)
-            const raw=await request.text();if(Buffer.byteLength(raw)>MAX_BYTE_BOZZA)return json({error:'Richiesta troppo grande'},413)
+            const raw=await request.text();if(Buffer.byteLength(raw)>(writeBozza?MAX_POST_BOZZA:MAX_BYTE_BOZZA))return json({error:'Richiesta troppo grande'},413)
             let parsed:unknown;try{parsed=JSON.parse(raw)}catch{return json({error:'Dati non validi'},400)}
             if(calcola){
               const v=schemaBozza.safeParse(parsed);if(!v.success)return json({error:'Controlla cliente, data, listino, righe e quantità.'},400)
               const r=await db.query('SELECT agenzia.calcola_bozza($1,$2::jsonb) AS calcolo',[mandante,JSON.stringify(v.data)])
               return json(r.rows[0].calcolo)
             }
-            const v=schemaSalvaBozza.safeParse(parsed);if(!v.success)return json({error:'Bozza non valida: controlla i campi e ricalcola.'},400)
+            if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return json({error:'Dati non validi'},400)
+            const {originali=[],...bozzaSenzaFile}=parsed as Record<string,unknown>
+            if(Buffer.byteLength(JSON.stringify(bozzaSenzaFile))>MAX_BYTE_BOZZA)return json({error:'Bozza troppo grande'},413)
+            const files=schemaOriginali.safeParse(originali)
+            if(!files.success)return json({error:'Controlla formato e contenuto degli originali. Massimo 8 file e 10 MB in totale.'},400)
+            const v=schemaSalvaBozza.safeParse(bozzaSenzaFile);if(!v.success)return json({error:'Bozza non valida: controlla i campi e ricalcola.'},400)
             const origine=await db.query('SELECT cliente_mandante_id FROM agenzia.ordini WHERE id=$1 AND mandante_id=$2',[v.data.id,mandante])
             if(origine.rows.length&&origine.rows[0].cliente_mandante_id!==v.data.dati.cliente_id)return json({error:'Il cliente della revisione deve coincidere con quello dell’ordine originale.'},400)
-            const r=await db.query('SELECT agenzia.salva_bozza($1,$2,$3,$4::jsonb,$5) AS bozza',[mandante,v.data.id,v.data.revisione,JSON.stringify(v.data.dati),v.data.versione_calcolo])
-            return json({...r.rows[0].bozza as Record<string,unknown>,dati:v.data.dati},v.data.revisione===0?201:200)
+            const r=await db.query('SELECT agenzia.salva_bozza_originali($1,$2,$3,$4::jsonb,$5,$6::jsonb) AS bozza',
+              [mandante,v.data.id,v.data.revisione,JSON.stringify(v.data.dati),v.data.versione_calcolo,JSON.stringify(files.data)])
+            return json({...r.rows[0].bozza as Record<string,unknown>,dati:v.data.dati,originali:await leggiOriginali(db,v.data.id,mandante)},v.data.revisione===0?201:200)
           }
           if(bozza){
             if(!uuid.test(bozza[1]))return json({error:'Identificativo non valido'},400)
@@ -256,12 +274,13 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
                WHERE a.agenzia_id=b.agenzia_id AND a.mandante_id=b.mandante_id AND a.famiglia IS NOT NULL
                  AND a.id IN (SELECT (x->>'articolo_id')::uuid FROM jsonb_array_elements(r.dati->'righe') x)) AS famiglie
               FROM agenzia.bozze_ordini b JOIN agenzia.revisioni_bozza r ON r.bozza_id=b.id AND r.revisione=b.revisione LEFT JOIN agenzia.ordini o ON o.id=b.id AND o.mandante_id=b.mandante_id WHERE b.id=$1 AND b.mandante_id=$2`,[bozza[1],mandante])
-            return r.rows.length?json(r.rows[0]):json({error:'Bozza non trovata'},404)
+            return r.rows.length?json({...r.rows[0],originali:await leggiOriginali(db,bozza[1],mandante)}):json({error:'Bozza non trovata'},404)
           }
           if(url.pathname!=='/api/bozze')return json({error:'Metodo non consentito'},405)
           const term=url.searchParams.get('q')?.trim()??''
           if(term.length>100)return json({error:'Ricerca troppo lunga'},400)
           const r=await db.query(`SELECT b.id,b.numero,b.revisione,b.riferimento,b.cliente_nome,b.data_ordine,b.imponibile,
+             (SELECT count(*)::int FROM agenzia.originali_ordine x WHERE x.bozza_id=b.id AND x.mandante_id=b.mandante_id) AS n_originali,
              (SELECT max(e.revisione) FROM agenzia.invio_email e WHERE e.bozza_id=b.id AND e.mandante_id=b.mandante_id AND e.stato='accettata') AS inviata
             FROM agenzia.bozze_ordini b WHERE b.mandante_id=$1 AND ($2='' OR ${containsName('cliente_nome')}
             OR strpos(lower(riferimento),lower($2))>0 OR strpos('b-'||numero,lower($2))>0)
@@ -388,6 +407,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
       },write)
     } catch (e) {
       const code=(e as {code?:string})?.code
+      if(code==='P0031')return json({error:'Lo stesso file è presente più volte o è già nello storico. Rimuovi il duplicato e riprova.'},409)
       if(code==='23505'&&utenti)return json({error:'Indirizzo già associato o in attesa di accesso.'},409)
       if(code==='23505'&&link)return json({error:'Questo indirizzo è già nei tuoi preferiti.'},409)
       if(code==='23505'&&pagamenti)return json({error:'Modalità già presente. Verifica anche quelle disattivate.'},409)

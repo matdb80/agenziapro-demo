@@ -8,7 +8,7 @@ import {useRead} from './hooks/useRead'
 import type {Mandante} from './lib/mandanti'
 import './panoramica.css'
 
-type Props={mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean,bozzaId?:string)=>void}
+type Props={sfondo?:React.ReactNode;mandante:Mandante;statistiche:boolean;request:<T>(path:string)=>Promise<T>;onNavigate:(s:'home'|'statistiche'|'bozze',newOrder?:boolean,bozzaId?:string)=>void}
 type Draft={id:string;numero:number;cliente_nome:string;data_ordine:string;imponibile:number|string}
 type Anno={anno:number;al:string;intero:boolean;numero:number;ordinato:Importo;medio:Importo;pezzi:Importo;unitario:Importo;altre_um:boolean;incomplete:boolean}
 type Totali={
@@ -142,6 +142,7 @@ export default function Dashboard(props:Props){
  const opzioni=d?.valute??[valuta]
  return <section className="ap-work ap-panoramica">
   <header className="ap-page-heading">
+   {props.sfondo}
    <div className="ap-identita">
     {d?.logo&&<img src={d.logo} alt={'Logo '+mandante.nome}/>}
     <div>{statistiche?<button className="ap-back" onClick={()=>onNavigate('home')}><ArrowLeft size={16}/> Panoramica</button>:<div className="ap-eyebrow">Panoramica commerciale</div>}

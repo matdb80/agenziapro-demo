@@ -2,6 +2,7 @@ import {channelFromEnv} from './mail'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { resolve, extname, sep } from 'node:path'
+import { MAX_POST_BOZZA } from '../src/lib/originali'
 import { MAX_BYTE_BOZZA } from '../src/lib/bozze'
 import { createApi } from './api'
 import { createAuthenticator } from './auth'
@@ -29,7 +30,8 @@ const server = createServer(async (req,res) => {
         method==='POST'&&req.headers.authorization
           ? url.pathname==='/api/campagne'?460000
             : ['/api/email','/api/repository'].includes(url.pathname)?14100000
-            : ['/api/bozze','/api/bozze/calcola'].includes(url.pathname)?MAX_BYTE_BOZZA:24000
+            : url.pathname==='/api/bozze'?MAX_POST_BOZZA
+            : url.pathname==='/api/bozze/calcola'?MAX_BYTE_BOZZA:24000
           : 24000
         for await(const chunk of req){
           const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)

@@ -3,6 +3,7 @@ import {MAX_RIGHE_BOZZA} from './src/lib/bozze'
 import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
 import {valuta,applicata,prezzo,verificaFasce} from './src/lib/fasce'
 import assert from 'node:assert/strict'
+import {istituzionale,stagione,temi,type Aspetto} from './src/lib/aspetto'
 import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
 import {createApi,type WithIdentity} from './server/api'
@@ -17,7 +18,7 @@ const a=id(1),b=id(2),ma=id(11),mb=id(12),u=id(71),reader=id(72),other=id(73),li
 let checks=0
 const ok=(s:string)=>{checks++;console.log('  OK '+s)}
 try{
- for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql','db/migrations/029_area_promemoria.sql','db/migrations/030_profili.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
+ for(const name of ['db/migrations/001_core.sql','db/migrations/002_neon_identity.sql','db/seed-collaudo.sql','db/migrations/003_anagrafiche.sql','db/seed-anagrafiche.sql','db/migrations/004_bozze_ordini.sql','db/seed-bozze.sql','db/migrations/005_consultazioni.sql','db/migrations/006_scaglioni.sql','db/migrations/007_registro_email.sql','db/migrations/008_email_referenti.sql','db/migrations/009_repository_archivio.sql','db/migrations/010_codici_cliente.sql','db/migrations/011_anagrafica_mandanti.sql','db/migrations/012_condizioni_clienti.sql','db/migrations/013_bozze_estese.sql','db/migrations/015_famiglie.sql','db/migrations/017_campagne.sql','db/migrations/020_logo_mandante.sql','db/migrations/021_consultazione_commerciale.sql','db/migrations/023_fasce_migliorative.sql','db/migrations/024_protezione_prezzi.sql','db/migrations/025_identita_clienti.sql','db/migrations/026_reinvii.sql','db/migrations/027_preferiti.sql','db/migrations/028_promemoria.sql','db/migrations/029_area_promemoria.sql','db/migrations/030_profili.sql','db/migrations/031_originali_ordine.sql'])await db.exec(await readFile(new URL('./'+name,import.meta.url),'utf8'))
  await db.query("INSERT INTO agenzia.utenti(id,agenzia_id,issuer,subject,nome) VALUES ($1,$2,'test','editor','Editor'),($3,$2,'test','reader','Reader'),($4,$5,'test','other','Other'),($6,$2,'test','limited','Limited')",[u,a,reader,other,b,limited])
  await db.query("UPDATE agenzia.utenti SET profilo='agente_admin' WHERE id=$1",[u])
  for(const [ag,us,m,permissions] of [[a,u,ma,['clienti.scrivi','ordini.leggi','ordini.bozze','ordini.sconto_manuale','clienti.leggi','articoli.leggi']],[a,reader,ma,['ordini.leggi']],[b,other,mb,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']],[a,limited,ma,['ordini.leggi','ordini.bozze','clienti.leggi','articoli.leggi']]] as const)
@@ -33,6 +34,38 @@ try{
  const url=(suffix='',m=ma)=>'/api/bozze'+suffix+'?mandante='+m
  async function check<T=unknown>(label:string,res:Promise<Response>,status:number):Promise<T>{
   const r=await res;const j=await r.json();assert.equal(r.status,status,label+': '+JSON.stringify(j));ok(label);return j as T
+ }
+ {
+  await db.exec(await readFile(new URL('./db/migrations/032_aspetto_profilo.sql',import.meta.url),'utf8'))
+  const path='/api/aspetto',leggi=(who:string)=>call(path,'GET',who)
+  const put=(d:unknown,who='editor')=>call(path,'PUT',who,d)
+  const scelta={tema:'auto',movimento:false,versione:0}
+  await check('tema richiede la sessione',leggi(''),401)
+  await check('nessuna scrittura senza sessione',put(scelta,''),401)
+  await check('nessun POST per il profilo',call(path,'POST','editor',scelta),405)
+  assert.deepEqual(await check('tema iniziale istituzionale',leggi('editor'),200),istituzionale)
+  await check('valore di tema sconosciuto',put({...scelta,tema:'nuovo'}),400)
+  await check('identità imposta dal client esclusa',put({...scelta,utente_id:reader}),400)
+  await check('preferenza personale',put(scelta),200)
+  await check('conflitto sul primo salvataggio',put(scelta),409)
+  assert.deepEqual(await check('rilettura da altro dispositivo',leggi('editor'),200),{...scelta,versione:1})
+  for(const who of ['reader','other'])assert.deepEqual(await check('nessuna preferenza altrui',leggi(who),200),istituzionale)
+  await check('anche un lettore sceglie il proprio tema',put(scelta,'reader'),200)
+  let versione=1
+  for(const tema of temi){
+    const aggiornato=await check<Aspetto>('tema '+tema,put({tema,versione,movimento:true}),200)
+    assert.equal(aggiornato.versione,++versione)
+    assert.equal(aggiornato.tema,tema)
+  }
+  await check('protegge modifiche concorrenti',put({...scelta,versione:1}),409)
+  assert.deepEqual((await withIdentity('reader',tx=>tx.query('SELECT tema FROM agenzia.aspetto_profilo'))).rows,[{tema:'auto'}])
+  assert.equal((await withIdentity('other',tx=>tx.query('SELECT tema FROM agenzia.aspetto_profilo'))).rows.length,0)
+  assert.deepEqual(Array.from({length:12},(_,i)=>stagione(new Date(Date.UTC(2026,i,15)))),
+   ['inverno','inverno','primavera','primavera','primavera','estate','estate','estate','autunno','autunno','autunno','inverno'])
+  assert.equal(stagione(new Date('2026-02-28T22:59:59Z')),'inverno')
+  assert.equal(stagione(new Date('2026-02-28T23:00:00Z')),'primavera')
+  assert.equal(stagione(new Date('2026-08-31T22:00:00Z')),'autunno')
+  ok('stagioni per mese e fuso italiano')
  }
  const data=(qty='20',art=id(81)):DatiBozza=>({...nuovaBozza(),data_ordine:'2026-12-17',anno_listino:2026,cliente_id:id(41),righe:[{articolo_id:art,quantita:qty,sconto_manuale:null}]})
  const calc=(d:unknown,user='editor',m=ma)=>call(url('/calcola',m),'POST',user,d)
@@ -726,6 +759,101 @@ try{
  for(const verso of ['desc','asc']){
   const p=await check<{dati:{numero:string}[]}>('ordine numerico '+verso,call(ordineBase+'&ordina=numero&verso='+verso+'&limit=1'),200)
   assert.equal(p.dati[0].numero,verso==='asc'?'2':'10')
+ }
+ // L'originale segue la revisione, inclusi i retry, senza mai diventare un allegato email.
+ {
+  const d=data(),prezzo=await check<CalcoloBozza>('calcolo prima degli allegati',calc(d),200)
+  const pdfFile={...file,filename:'Acquisto cliente.PDF'}
+  const foto={filename:'Pagina 2.png',content:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}
+  const docId=id(8601),bozza={id:docId,revisione:0,dati:d,versione_calcolo:prezzo.versione_calcolo}
+  const invia={...bozza,originali:[pdfFile,foto]}
+  await check('originali vietati senza scrittura',save(invia,'reader'),403)
+  await check('nessun file nel calcolo',calc({...d,originali:[foto]}),400)
+  await check('un prezzo non aggiornato impedisce anche il caricamento',save({...invia,versione_calcolo:'0'.repeat(32)}),409)
+  for(const falso of [
+    {...foto,filename:'../ordine.png'},{...foto,filename:'ordine.exe'},{...foto,filename:'foto.jpg'},
+    {...foto,filename:'ordine.pdf'},{...foto,content:'non un file'},{...foto,content:''},
+    {...foto,filename:'foto.png\n'},{...foto,filename:'a'.repeat(160)+'.png'},
+    {...foto,filename:'ordine.docx'}, {...foto,filename:'ordine.webp'}
+  ])await check('originale non valido respinto',save({...invia,originali:[pdfFile,falso]}),400)
+  const mailOrdine={filename:'Ordine cliente.EML',content:Buffer.from('From: Test <client@example.org>\r\nDate: Sun, 27 Dec 2026 10:00:00 +0100\r\nSubject: Ordine\r\n 4\r\n\r\nTesto').toString('base64')}
+  // Intestazione e nomi dei flussi di una fixture strutturale, senza dipendenze Outlook.
+  const composto=Buffer.alloc(1536)
+  composto.write('d0cf11e0a1b11ae1',0,'hex')
+  composto.writeUInt16LE(3,26);composto.writeUInt16LE(0xfffe,28);composto.writeUInt16LE(9,30)
+  const voce=(i:number,nome:string,tipo:number)=>{
+   const offset=512+i*128
+   composto.write(nome+'\0',offset,'utf16le')
+   composto.writeUInt16LE((nome.length+1)*2,offset+64);composto[offset+66]=tipo
+  }
+  voce(0,'Root Entry',5);voce(1,'__properties_version1.0',2)
+  await check('contenitore OLE privo della classe messaggio',save({...bozza,originali:[{filename:'ordine.msg',content:composto.toString('base64')}]}),400)
+  voce(2,'__substg1.0_001A001F',2)
+  const msgOrdine={filename:'Ordine.MSG',content:composto.toString('base64')}
+  for(const falso of [{...foto,filename:'ordine.eml'},{...mailOrdine,filename:'ordine.msg'},{...msgOrdine,filename:'ordine.eml'},{...mailOrdine,filename:'archivio.pst'}]){
+   await check('messaggio Outlook non valido respinto',save({...bozza,originali:[falso]}),400)
+  }
+  const emailProva=[mailOrdine,msgOrdine]
+  const conMail=await check<BozzaSalvata>('messaggi ricevuti come originali',save({...bozza,id:id(8688),originali:emailProva}),201)
+  assert.equal(conMail.originali?.length,2)
+  for(const [i,meta] of conMail.originali!.entries()){
+   const download=url('/'+conMail.id+'/originali/'+meta.id)
+   assert.deepEqual(await check('email conservata integralmente',call(download),200),emailProva[i])
+   await check('altra agenzia esclusa dalle email',call(download.replace(ma,mb),'GET','other'),404)
+  }
+  await check('limite sul numero dei file',save({...invia,originali:Array(9).fill(foto)}),400)
+  await check('limite sulla somma delle dimensioni',save({...invia,originali:[{...pdfFile,content:Buffer.alloc(10*1024*1024).toString('base64')},foto]}),400)
+  await check('nessun superamento del limite ordinario per la testata',save({...invia,dati:{...d,note:'x'.repeat(100000)}}),413)
+  await check('due file identici annullano tutto',save({...invia,originali:[foto,{...foto,filename:'copia.png'}]}),409)
+  await check('nessuna bozza parziale dopo il rifiuto',call(url('/'+docId)),404)
+  const uno=await check<BozzaSalvata>('ordine con PDF e scansione',save(invia),201)
+  assert.deepEqual(uno.calcolo,prezzo)
+  assert.deepEqual(uno.originali?.map(o=>[o.nome,o.revisione,o.operatore]),[[pdfFile.filename,1,'Editor'],[foto.filename,1,'Editor']])
+  assert.ok(!JSON.stringify(uno).includes(foto.content))
+  const link=url('/'+docId+'/originali/'+uno.originali![0].id)
+  const ripetuto=await check<BozzaSalvata>('stessa richiesta senza doppia registrazione',save(invia),201)
+  assert.deepEqual(ripetuto.originali,uno.originali)
+  await check('retry senza file in conflitto',save(bozza),409)
+  await check('retry con nome diverso in conflitto',save({...invia,originali:[{...pdfFile,filename:'altro.pdf'},foto]}),409)
+  await check('retry da altro utente in conflitto',save(invia,'limited'),409)
+  await check('download senza login',call(link,'GET',''),401)
+  await check('download per altra bozza escluso',call(link.replace(docId,saved.id)),404)
+  await check('download per mandante non autorizzata',call(link.replace(ma,mc)),403)
+  await check('download per altra agenzia escluso',call(link.replace(ma,mb),'GET','other'),404)
+  await check('modifica di un file archiviato esclusa',call(link,'PUT','editor',foto),405)
+  await assert.rejects(withIdentity('editor',tx=>tx.query('DELETE FROM agenzia.originali_ordine'),true),e=>(e as {code:string}).code==='42501')
+  assert.equal((await withIdentity('other',tx=>tx.query('SELECT id FROM agenzia.originali_ordine'))).rows.length,0)
+  assert.deepEqual(await check('lettura dei byte originali',call(link,'GET','reader'),200),pdfFile)
+  const due=await check<BozzaSalvata>('revisione senza nuovi file conserva lo storico',save({...bozza,revisione:1}),200)
+  assert.deepEqual(due.originali,uno.originali)
+  await check('retry con aggiunta tardiva respinto',save({...bozza,revisione:1,originali:[foto]}),409)
+  await check('file già presente blocca la nuova revisione',save({...bozza,revisione:2,originali:[foto]}),409)
+  const dopoErrore=await check<BozzaSalvata>('nessuna revisione fantasma dopo errore allegato',call(url('/'+docId)),200)
+  assert.equal(dopoErrore.revisione,2)
+  assert.deepEqual(dopoErrore.originali,uno.originali)
+  const terzo={filename:'Rettifica.pdf',content:Buffer.from(longPdf.output('arraybuffer')).toString('base64')}
+  await check('rettifica senza sovrascrittura',save({...bozza,revisione:2,originali:[terzo]}),200)
+  const tre=await check<BozzaSalvata>('riapertura mostra tutti gli originali',call(url('/'+docId)),200)
+  assert.deepEqual(tre.originali?.map(o=>o.revisione),[3,1,1])
+  assert.deepEqual(await check('prima scansione ancora leggibile',call(link),200),pdfFile)
+  assert.ok(!pdfBozza(tre,'Mandante prova',true).output().includes(pdfFile.filename))
+  await check('simulazione riepilogo con originali riservati',call(mail,'POST','editor',{...posta,id:id(8602),ordine:{id:docId,revisione:3}}),201)
+  const allegati=(await db.query<{allegati:{nome:string}[]}>('SELECT allegati FROM agenzia.invio_email WHERE bozza_id=$1',[docId])).rows[0].allegati
+  assert.equal(allegati.length,1);assert.ok(allegati[0].nome.startsWith('Riepilogo-B-'))
+  assert.equal((await db.query('SELECT id FROM agenzia.documenti_interni')).rows.length,1)
+  await check('originale per bozza collegata allo storico',save({...bozza,id:id(51),revisione:1,originali:[foto]}),200)
+  const ordineLetto=await check<BozzaSalvata>('originale consultabile anche da Ordini e fatture',call('/api/ordini/'+id(51)+'/righe'),200)
+  assert.equal(ordineLetto.originali?.[0].nome,foto.filename)
+  assert.equal(ordineLetto.originali?.[0].revisione,2)
+  assert.deepEqual((await check<BozzaSalvata>('nessun originale trasferito al riordino',call(url('/'+id(705))),200)).originali,[])
+  const lista=await check<{dati:{id:string;n_originali:number}[]}>('elenco espone il solo conteggio',call(url()),200)
+  assert.equal(lista.dati.find(x=>x.id===docId)?.n_originali,3)
+  const grande={filename:'Scansione.pdf',content:Buffer.concat([Buffer.from('%PDF-1.6\n'),Buffer.alloc(10*1024*1024-14,32),Buffer.from('%%EOF')]).toString('base64')}
+  const limite=await check<BozzaSalvata>('originale alla dimensione massima ammessa',save({...bozza,id:id(8603),originali:[grande]}),201)
+  assert.equal(limite.originali?.[0].byte,10*1024*1024)
+  const scaricato=await check<typeof grande>('download integrale di 10 MB',call(url('/'+limite.id+'/originali/'+limite.originali![0].id)),200)
+  assert.equal(scaricato.content===grande.content,true)
+  await check('richiesta oltre il limite bloccata prima della scrittura',save({...bozza,id:id(8604),originali:[grande,grande]}),413)
  }
  console.log('BOZZE: '+checks+' controlli superati')
 }finally{await db.close()}

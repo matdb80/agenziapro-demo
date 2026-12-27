@@ -1,3 +1,5 @@
+import {StoricoOriginali} from './components/OriginaliOrdine'
+import type {OriginaleOrdine} from './lib/originali'
 import {Promemoria} from './Promemoria'
 import {CustomerArticleSales} from './components/CommercialLookup'
 import {ArticleCard,FamilyCode} from './components/ArticleCard'
@@ -16,15 +18,17 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
  const [vendite,storico]=useState<Riga>()
  const [scheda,apri]=useState<Riga>()
  const ultimo=useRef<HTMLButtonElement>(null)
+ const [originali,mostraOriginali]=useState<OriginaleOrdine[]>([])
  const [rows,set]=useState<Riga[]>(),[error,fail]=useState('')
  useEffect(()=>{
   let live=true
-  void request<{dati:Riga[]}>('/api/ordini/'+id+'/righe').then(r=>{if(live)set(r.dati)}).catch(e=>{if(live)fail(errore(e))})
+  void request<{dati:Riga[];originali?:OriginaleOrdine[]}>('/api/ordini/'+id+'/righe').then(r=>{if(live){set(r.dati);mostraOriginali(r.originali??[])}}).catch(e=>{if(live)fail(errore(e))})
   return()=>{live=false}
  },[id,request])
  return <tr className="ap-inline" id={'righe-'+id}><td colSpan={6}>
   <div className="ap-actions"><strong>Ordine {numero} · Righe ordine ({rows?.length??'…'}) · Originale</strong><Promemoria origine={{tipo:'ordine',id}} label={'ordine '+numero}/>
   {riordina&&!!rows?.length&&<button type="button" className="ap-primary" onClick={()=>riordina(rows)}>Crea nuova bozza</button>}</div>
+  <StoricoOriginali originali={originali} ordine={id} mandante={mandante.id} request={request}/>
   {riordina&&!!rows?.length&&<p className="ap-muted">Copia articoli e quantità con la data di oggi. La nuova bozza usa le condizioni attuali e lascia invariato l’originale.</p>}
   {error?<p role="alert">{error}</p>:!rows?<p role="status">Caricamento…</p>:!rows.length?<p>Nessuna riga disponibile.</p>:
   <table className="ap-table" aria-label={'Righe ordine '+numero}><thead><tr>{['Codice','Descrizione','Quantità','Listino','Sconti','Netto unitario','Importo'].map(x=><th key={x}>{x}</th>)}</tr></thead>

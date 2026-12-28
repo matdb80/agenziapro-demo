@@ -346,8 +346,10 @@ export default function OrderEntry({iniziale,mandante,nomeMandante,scrivi,manual
   <div className="ap-sales-context">
    <div><small>Articolo</small><strong>{names[selectedRow.articolo_id]?.code} · {names[selectedRow.articolo_id]?.name}</strong></div>
   </div>
-  <CustomerArticleSales key={d.cliente_id+selectedRow.articolo_id} request={request} q={q}
-    cliente={d.cliente_id} articolo={selectedRow.articolo_id} attuale={calc?.righe[active]}/>
+  <CustomerArticleSales key={mandante+d.cliente_id+selectedRow.articolo_id} request={request} q={q}
+    cliente={d.cliente_id} articolo={selectedRow.articolo_id} attuale={calc?.righe[active]}
+    dataOrdine={d.data_ordine} annoListino={d.anno_listino}
+    documento={editor?.numero?'Bozza B-'+editor.numero:origine?.riordino?'Riordino da n. '+origine.numero:origine?'Modifica n. '+origine.numero:'Nuova bozza'}/>
   <div className="ap-actions"><button type="button" className="ap-secondary" onClick={closeModal}>Torna all’ordine <kbd>Esc</kbd></button></div>
  </>}
  {modal==='history'&&selectedRow&&d?.cliente_id&&<><p>{client?.name} · {names[selectedRow.articolo_id]?.code}</p><ArticleHistory attuale={calc?.righe[active]} request={request} q={q} cliente={d.cliente_id} articolo={selectedRow.articolo_id}/></>}

@@ -2,7 +2,8 @@ import {useRead} from '../hooks/useRead'
 import {useState} from 'react'
 import {ArrowDown,ArrowUp} from 'lucide-react'
 import {variazione,variazioneVendita,scontoRigaStorica} from '../lib/storico'
-import {dateIt} from '../lib/order-entry'
+import {dateIt,priceSource} from '../lib/order-entry'
+import type {CalcoloBozza} from '../lib/bozze'
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
 type Hist={importo:string;numero:string;data_ordine:string;valuta:string;quantita:string;um:string;netto_unitario:string;codice_snapshot:string;descrizione_snapshot:string;cliente_nome:string|null;listino_unitario:string;sconti_sequenza:string[]}
 type Listini={fasce?:{soglia:number;valore:number;tipo:string}[];codice:string;descrizione:string;famiglia:string|null;listini:{anno:number;prezzo:number;um:string}[];generali:{sconto_riga:number;sconto_testata:number}|null;condizioni:{id:string;tipo:string;valore:number;dal:string|null;al:string|null;soglia:number|null;ambito:string}[]}
@@ -12,7 +13,11 @@ const labels:Record<string,string>={netto:'Netto concordato',speciale_pct:'Scont
 const valueLabel=(tipo:string,n:number)=>tipo.endsWith('_pct')?decimal(n)+'%':tipo==='minima'?String(n):decimal(n,3)
 function Loading({error}:{error?:string}){return error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Caricamento…</p>}
 type SalesPage={dati:(Hist & {stato:string})[];altre:boolean;dal:string;al:string}
-type SalesProps={request:Request;q:string;cliente:string;articolo:string;attuale?:{netto:number;um:string}}
+type SalesProps={
+ request:Request;q:string;cliente:string;articolo:string
+ dataOrdine:string;annoListino:number;documento:string
+ attuale?:CalcoloBozza['righe'][number]
+}
 const formatPrice=(value:string|number)=>Number(value).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:6})
 const venditePerPagina=50
 const suggerimentoVariazione="variazione rispetto all'ordine precedente per questo cliente"
@@ -26,29 +31,52 @@ function VariazioneVendita({valore}:{valore:string}){
  </span>
 }
 
-export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesProps){
- const [offset,setOffset]=useState(0)
+export function CustomerArticleSales({request,q,cliente,articolo,attuale,dataOrdine,annoListino,documento}:SalesProps){
+ const [pagina,setPagina]=useState<{offset:number;ultima?:Hist}>({offset:0})
+ const {offset}=pagina
  // Ordine decrescente. La riga in più serve da riferimento per l'ultima vendita visibile.
  const path='/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&periodo=24m&limit='+(venditePerPagina+1)+'&offset='+offset
  const {data,error}=useRead<SalesPage>(request,path)
- if(!data)return <><Loading error={error}/>{!!offset&&error&&<button type="button" className="ap-secondary" onClick={()=>setOffset(0)}>Prima pagina</button>}</>
+ if(!data)return <><Loading error={error}/>{!!offset&&error&&<button type="button" className="ap-secondary" onClick={()=>setPagina({offset:0})}>Prima pagina</button>}</>
+ // La bozza resta separata dalle vendite. Anche sulle pagine successive il
+ // confronto usa la più recente in assoluto, non la prima della pagina.
+ const ultima=offset===0?data.dati[0]:pagina.ultima
+ const confronto=ultima?variazione(attuale,ultima):'—'
+ const riferimento=ultima?'ultima vendita del '+dateIt(ultima.data_ordine)+' (n. '+ultima.numero+')':''
+ const condizione=attuale&&/^\d+(\.\d+)?%$/.test(attuale.sconto)
+  ?parseFloat(attuale.sconto).toLocaleString('it-IT',{maximumFractionDigits:6})+'%':attuale?.sconto
  const visibili=data.dati.slice(0,venditePerPagina)
  const altre=data.dati.length>venditePerPagina || data.altre
  const archivio=visibili.some(h=>h.stato==='storico_non_classificato')
  return <>
   <div className="ap-sales-period">
-   <span>Ordini dal {dateIt(data.dal)} al {dateIt(data.al)}</span>
-   {attuale&&<span>Prezzo netto dell’ordine corrente <strong>{formatPrice(attuale.netto)} € / {attuale.um}</strong></span>}
+   <strong>La prima riga mostra l’ordine che stai visualizzando.</strong>
+   <span>Storico dal {dateIt(data.dal)} al {dateIt(data.al)}</span>
   </div>
-  {!data.dati.length?<p role="status">Nessun ordine di questo articolo per il cliente nel periodo selezionato.</p>:
-   <div className="ap-scroll ap-sales-scroll">
-    <table className="ap-table ap-sales" aria-label="Ordini del cliente per questo articolo negli ultimi 24 mesi">
-     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th><th tabIndex={0} data-tooltip={suggerimentoVariazione}>Variazione</th></tr></thead>
-     <tbody>{visibili.map((h,i)=><tr key={offset+i}>
+  <div className="ap-scroll ap-sales-scroll">
+    <table className="ap-table ap-sales" aria-label="Ordine corrente e vendite al cliente per questo articolo negli ultimi 24 mesi">
+     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Condizione</th><th>Netto unit.</th><th>Importo</th><th tabIndex={0} data-tooltip="Ordine corrente rispetto all’ultima vendita. Ogni vendita rispetto alla precedente.">Variazione</th></tr></thead>
+     <tbody>
+      <tr className="ap-sales-current">
+       <td>
+        <span className="ap-sales-badge">Ordine corrente</span>
+        <strong>{dateIt(dataOrdine)||'—'}</strong>
+        <small className="ap-muted block">{documento}</small>
+       </td>
+       <td data-label="Qtà ordinata">{attuale?attuale.quantita.toLocaleString('it-IT',{maximumFractionDigits:3})+' '+attuale.um:'—'}</td>
+       <td data-label="Prezzo listino" className="ap-num">{attuale?<>{formatPrice(attuale.listino)} EUR<small className="ap-muted block">Listino {annoListino}</small></>:'—'}</td>
+       <td data-label="Condizione" className="ap-sales-condition">{attuale?<>{condizione}<small className="ap-muted block">{attuale.fonte==='standard'?'Sconto cliente':priceSource(attuale.fonte)}</small></>:'—'}</td>
+       <td data-label="Netto unitario" className="ap-num"><strong>{attuale?formatPrice(attuale.netto)+' EUR':'—'}</strong></td>
+       <td data-label="Importo" className="ap-num">{attuale?decimal(attuale.importo)+' EUR':'—'}</td>
+       <td data-label="Variazione" className="ap-num" data-tooltip={confronto==='—'?'Confronto non disponibile':'Variazione rispetto all’'+riferimento}>
+        <VariazioneVendita valore={confronto}/>
+       </td>
+      </tr>
+      {visibili.map((h,i)=><tr key={offset+i}>
       <td><strong>{dateIt(h.data_ordine)}</strong><small className="ap-muted block">N. {h.numero}{h.stato==='storico_non_classificato'?' · Archivio':''}</small></td>
       <td data-label="Qtà ordinata">{Number(h.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {h.um}</td>
       <td data-label="Prezzo listino" className="ap-num">{formatPrice(h.listino_unitario)} {h.valuta}</td>
-      <td data-label="Sconti">{scontoRigaStorica(h)}</td>
+      <td data-label="Condizione">{scontoRigaStorica(h)}</td>
       <td data-label="Netto unitario" className="ap-num"><strong>{formatPrice(h.netto_unitario)} {h.valuta}</strong></td>
       <td data-label="Importo" className="ap-num">{decimal(h.importo)} {h.valuta}</td>
       <td data-label="Variazione" className="ap-num" data-tooltip={suggerimentoVariazione}>
@@ -56,15 +84,18 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesP
       </td>
      </tr>)}</tbody>
     </table>
-   </div>}
+  </div>
+  {!attuale&&<small role="status" className="ap-muted">Prezzo dell’ordine corrente in attesa di calcolo. Verifica i dati dell’ordine.</small>}
+  {!data.dati.length&&<p role="status">Nessuna vendita di questo articolo al cliente nel periodo selezionato.</p>}
   {(offset>0||altre)&&<div className="ap-actions">
-   <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>setOffset(offset-venditePerPagina)}>Precedente</button>
+   <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>setPagina({offset:offset-venditePerPagina,ultima})}>Precedente</button>
    <span>Pagina {offset/venditePerPagina+1}</span>
-   <button type="button" className="ap-secondary" disabled={!altre} onClick={()=>setOffset(offset+venditePerPagina)}>Successiva</button>
+   <button type="button" className="ap-secondary" disabled={!altre} onClick={()=>setPagina({offset:offset+venditePerPagina,ultima})}>Successiva</button>
   </div>}
   {!!data.dati.length&&<small className="ap-muted">
-   {archivio?'Le righe “Archivio” provengono da ordini con stato da verificare. ':''}
-   La variazione confronta il netto unitario con quello della vendita precedente, a parità di valuta e unità di misura. Il trattino indica che il confronto non è disponibile.
+   {confronto!=='—'&&<>Il netto dell’ordine corrente è confrontato con l’{riferimento}. </>}
+   Ogni vendita è confrontata con la precedente. Il trattino indica che manca un netto confrontabile nella stessa valuta e unità di misura.
+   {archivio?' Le righe “Archivio” provengono da ordini con stato da verificare.':''}
   </small>}
  </>
 }

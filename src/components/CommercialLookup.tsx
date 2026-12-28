@@ -1,7 +1,7 @@
 import {useRead} from '../hooks/useRead'
 import {useState} from 'react'
 import {ArrowDown,ArrowUp} from 'lucide-react'
-import {variazione,variazioneVendita,scontoRigaStorica} from '../lib/storico'
+import {variazione,variazioneVendita,scontoRigaStorica,type RigaStorica} from '../lib/storico'
 import {dateIt,priceSource} from '../lib/order-entry'
 import type {CalcoloBozza} from '../lib/bozze'
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
@@ -12,12 +12,15 @@ const decimal=(v:string|number,d=2)=>Number(v).toLocaleString('it-IT',{minimumFr
 const labels:Record<string,string>={netto:'Netto concordato',speciale_pct:'Sconto speciale',speciale_netto:'Prezzo speciale',minima:'Minimo quantità',promo_pct:'Promozione %',promo_netto:'Promozione a netto',fattura:'Fatture',nota_credito:'Note di credito',da_classificare:'Da classificare'}
 const valueLabel=(tipo:string,n:number)=>tipo.endsWith('_pct')?decimal(n)+'%':tipo==='minima'?String(n):decimal(n,3)
 function Loading({error}:{error?:string}){return error?<p className="ap-error" role="alert">{error}</p>:<p role="status">Caricamento…</p>}
-type SalesPage={dati:(Hist & {stato:string})[];altre:boolean;dal:string;al:string}
+type Confronto=Pick<Hist,'numero'|'data_ordine'|'valuta'|'um'|'netto_unitario'>
+type SalesPage={dati:(Hist & {stato:string;riga_id?:string;precedente?:Confronto|null})[];altre:boolean;dal:string;al:string}
 type SalesProps={
  request:Request;q:string;cliente:string;articolo:string
- dataOrdine:string;annoListino:number;documento:string
- attuale?:CalcoloBozza['righe'][number]
-}
+ dataOrdine:string;documento:string
+} & (
+ | {attuale?:CalcoloBozza['righe'][number];annoListino:number;originale?:never}
+ | {originale:RigaStorica & {valuta:string};annoListino?:never;attuale?:never}
+)
 const formatPrice=(value:string|number)=>Number(value).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:6})
 const venditePerPagina=50
 const suggerimentoVariazione="variazione rispetto all'ordine precedente per questo cliente"
@@ -31,21 +34,30 @@ function VariazioneVendita({valore}:{valore:string}){
  </span>
 }
 
-export function CustomerArticleSales({request,q,cliente,articolo,attuale,dataOrdine,annoListino,documento}:SalesProps){
- const [pagina,setPagina]=useState<{offset:number;ultima?:Hist}>({offset:0})
+export function CustomerArticleSales({request,q,cliente,articolo,attuale,originale,dataOrdine,annoListino,documento}:SalesProps){
+ const [pagina,setPagina]=useState<{offset:number;base?:Confronto|null;daVerificare?:boolean}>({offset:0})
  const {offset}=pagina
  // Ordine decrescente. La riga in più serve da riferimento per l'ultima vendita visibile.
  const path='/api/storico-articolo'+q+'&cliente='+encodeURIComponent(cliente)+'&articolo='+encodeURIComponent(articolo)+'&periodo=24m&limit='+(venditePerPagina+1)+'&offset='+offset
+  +(originale?'&riga='+encodeURIComponent(originale.id):'')
  const {data,error}=useRead<SalesPage>(request,path)
  if(!data)return <><Loading error={error}/>{!!offset&&error&&<button type="button" className="ap-secondary" onClick={()=>setPagina({offset:0})}>Prima pagina</button>}</>
- // La bozza resta separata dalle vendite. Anche sulle pagine successive il
- // confronto usa la più recente in assoluto, non la prima della pagina.
- const ultima=offset===0?data.dati[0]:pagina.ultima
- const confronto=ultima?variazione(attuale,ultima):'—'
- const riferimento=ultima?'ultima vendita del '+dateIt(ultima.data_ordine)+' (n. '+ultima.numero+')':''
+ // Per una bozza si usa l'ultima vendita. Per una riga di archivio si
+ // conservano sia i valori originali sia il suo precedente cronologico.
+ const prima=data.dati[0]
+ const selezionata=originale&&prima?.riga_id===originale.id
+ const daVerificare=offset?pagina.daVerificare:selezionata&&prima.stato==='storico_non_classificato'
+ const base=offset?pagina.base:originale?(selezionata?prima.precedente:null):prima
+ const vaiA=(nuovoOffset:number)=>setPagina({offset:nuovoOffset,base,daVerificare})
+ const confronto=originale?variazioneVendita(originale,base??undefined):base?variazione(attuale,base):'—'
+ const riferimento=base?(originale?'alla vendita precedente':'all’ultima vendita')+' del '+dateIt(base.data_ordine)+' (n. '+base.numero+')':''
+ const corrente=originale?{
+  quantita:Number(originale.quantita),um:originale.um,valuta:originale.valuta,listino:originale.listino_unitario,
+  sconto:scontoRigaStorica(originale),netto:originale.netto_unitario,importo:originale.importo
+ }:attuale&&{...attuale,valuta:'EUR'}
  const condizione=attuale&&/^\d+(\.\d+)?%$/.test(attuale.sconto)
-  ?parseFloat(attuale.sconto).toLocaleString('it-IT',{maximumFractionDigits:6})+'%':attuale?.sconto
- const visibili=data.dati.slice(0,venditePerPagina)
+  ?parseFloat(attuale.sconto).toLocaleString('it-IT',{maximumFractionDigits:6})+'%':corrente?.sconto
+ const visibili=data.dati.slice(selezionata?1:0,venditePerPagina)
  const altre=data.dati.length>venditePerPagina || data.altre
  const archivio=visibili.some(h=>h.stato==='storico_non_classificato')
  return <>
@@ -55,20 +67,25 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale,dataOrd
   </div>
   <div className="ap-scroll ap-sales-scroll">
     <table className="ap-table ap-sales" aria-label="Ordine corrente e vendite al cliente per questo articolo negli ultimi 24 mesi">
-     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Condizione</th><th>Netto unit.</th><th>Importo</th><th tabIndex={0} data-tooltip="Ordine corrente rispetto all’ultima vendita. Ogni vendita rispetto alla precedente.">Variazione</th></tr></thead>
+     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Condizione</th><th>Netto unit.</th><th>Importo</th><th tabIndex={0} data-tooltip={originale?suggerimentoVariazione:'Ordine corrente rispetto all’ultima vendita. Ogni vendita rispetto alla precedente.'}>Variazione</th></tr></thead>
      <tbody>
       <tr className="ap-sales-current">
        <td>
         <span className="ap-sales-badge">Ordine corrente</span>
         <strong>{dateIt(dataOrdine)||'—'}</strong>
         <small className="ap-muted block">{documento}</small>
+        {daVerificare&&<small className="ap-muted block">Stato da verificare</small>}
        </td>
-       <td data-label="Qtà ordinata">{attuale?attuale.quantita.toLocaleString('it-IT',{maximumFractionDigits:3})+' '+attuale.um:'—'}</td>
-       <td data-label="Prezzo listino" className="ap-num">{attuale?<>{formatPrice(attuale.listino)} EUR<small className="ap-muted block">Listino {annoListino}</small></>:'—'}</td>
-       <td data-label="Condizione" className="ap-sales-condition">{attuale?<>{condizione}<small className="ap-muted block">{attuale.fonte==='standard'?'Sconto cliente':priceSource(attuale.fonte)}</small></>:'—'}</td>
-       <td data-label="Netto unitario" className="ap-num"><strong>{attuale?formatPrice(attuale.netto)+' EUR':'—'}</strong></td>
-       <td data-label="Importo" className="ap-num">{attuale?decimal(attuale.importo)+' EUR':'—'}</td>
-       <td data-label="Variazione" className="ap-num" data-tooltip={confronto==='—'?'Confronto non disponibile':'Variazione rispetto all’'+riferimento}>
+       <td data-label="Qtà ordinata">{corrente?corrente.quantita.toLocaleString('it-IT',{maximumFractionDigits:6})+' '+corrente.um:'—'}</td>
+       <td data-label="Prezzo listino" className="ap-num">{corrente?formatPrice(corrente.listino)+' '+corrente.valuta:'—'}
+        {attuale&&<small className="ap-muted block">Listino {annoListino}</small>}
+       </td>
+       <td data-label="Condizione" className="ap-sales-condition">{condizione||'—'}
+        {attuale&&<small className="ap-muted block">{attuale.fonte==='standard'?'Sconto cliente':priceSource(attuale.fonte)}</small>}
+       </td>
+       <td data-label="Netto unitario" className="ap-num"><strong>{corrente?formatPrice(corrente.netto)+' '+corrente.valuta:'—'}</strong></td>
+       <td data-label="Importo" className="ap-num">{corrente?decimal(corrente.importo)+' '+corrente.valuta:'—'}</td>
+       <td data-label="Variazione" className="ap-num" data-tooltip={confronto==='—'?'Confronto non disponibile':'Variazione rispetto '+riferimento}>
         <VariazioneVendita valore={confronto}/>
        </td>
       </tr>
@@ -80,20 +97,20 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale,dataOrd
       <td data-label="Netto unitario" className="ap-num"><strong>{formatPrice(h.netto_unitario)} {h.valuta}</strong></td>
       <td data-label="Importo" className="ap-num">{decimal(h.importo)} {h.valuta}</td>
       <td data-label="Variazione" className="ap-num" data-tooltip={suggerimentoVariazione}>
-       <VariazioneVendita valore={variazioneVendita(h,data.dati[i+1])}/>
+       <VariazioneVendita valore={variazioneVendita(h,originale?h.precedente??undefined:data.dati[i+1])}/>
       </td>
      </tr>)}</tbody>
     </table>
   </div>
-  {!attuale&&<small role="status" className="ap-muted">Prezzo dell’ordine corrente in attesa di calcolo. Verifica i dati dell’ordine.</small>}
-  {!data.dati.length&&<p role="status">Nessuna vendita di questo articolo al cliente nel periodo selezionato.</p>}
+  {!corrente&&<small role="status" className="ap-muted">Prezzo dell’ordine corrente in attesa di calcolo. Verifica i dati dell’ordine.</small>}
+  {!visibili.length&&<p role="status">{originale?'Nessun’altra vendita':'Nessuna vendita'} di questo articolo al cliente nel periodo selezionato.</p>}
   {(offset>0||altre)&&<div className="ap-actions">
-   <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>setPagina({offset:offset-venditePerPagina,ultima})}>Precedente</button>
+   <button type="button" className="ap-secondary" disabled={!offset} onClick={()=>vaiA(offset-venditePerPagina)}>Precedente</button>
    <span>Pagina {offset/venditePerPagina+1}</span>
-   <button type="button" className="ap-secondary" disabled={!altre} onClick={()=>setPagina({offset:offset+venditePerPagina,ultima})}>Successiva</button>
+   <button type="button" className="ap-secondary" disabled={!altre} onClick={()=>vaiA(offset+venditePerPagina)}>Successiva</button>
   </div>}
   {!!data.dati.length&&<small className="ap-muted">
-   {confronto!=='—'&&<>Il netto dell’ordine corrente è confrontato con l’{riferimento}. </>}
+   {confronto!=='—'&&<>Variazione dell’ordine corrente rispetto {riferimento}. </>}
    Ogni vendita è confrontata con la precedente. Il trattino indica che manca un netto confrontabile nella stessa valuta e unità di misura.
    {archivio?' Le righe “Archivio” provengono da ordini con stato da verificare.':''}
   </small>}

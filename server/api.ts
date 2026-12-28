@@ -165,6 +165,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           if(!uuid.test(cliente)||!uuid.test(uniche?ordine:articolo)||!['cliente','mandante'].includes(ambito)||!['articolo','famiglia'].includes(confronto))return json({error:'Parametri non validi'},400)
           const periodo=url.searchParams.get('periodo')??(uniche?'24m':null)
           const vendite=periodo==='24m'
+          const riga=url.searchParams.get('riga')
+          if(riga!==null&&(!vendite||uniche||!uuid.test(riga)))return json({error:'Riga non valida'},400)
           if(periodo!==null&&(!vendite||ambito!=='cliente'||confronto!=='articolo'))return json({error:'Periodo o ambito non valido'},400)
           // La data di consultazione è quella italiana, anche se la bozza è retrodatata.
           const allowed=await db.query(`SELECT agenzia.puo_leggere($1,$2,'ordini.leggi') AND agenzia.puo_leggere($1,$2,'articoli.leggi') AS consentito,
@@ -187,10 +189,16 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
               [user.agenzia_id,mandante,cliente,dal,al,ordine])
             return json({articoli:result.rows.map(r=>r.articolo)})
           }
+          // Solo per l'originale aperto dall'archivio. Calcola il precedente
+          // in ordine cronologico prima di portare in testa la riga selezionata.
+          const sequenza='o.data_ordine DESC,o.id,r.posizione'
+          const confrontoOriginale=riga?`,r.id AS riga_id,
+            lead(json_build_object('numero',o.numero,'data_ordine',o.data_ordine,'valuta',o.valuta,
+              'um',r.um,'netto_unitario',r.netto_unitario::text)) OVER (ORDER BY ${sequenza}) AS precedente`:''
           // RLS su ordini, righe e articoli. Fallback sul codice storico solo
           // quando l'importazione non ha ancora valorizzato l'articolo_id.
           const result=await db.query(`SELECT o.numero,to_char(o.data_ordine,'YYYY-MM-DD') AS data_ordine,o.stato,o.valuta,r.quantita,r.um,r.netto_unitario,r.importo,
-            r.codice_snapshot,r.descrizione_snapshot,r.listino_unitario,r.sconti_sequenza,c.ragione_sociale AS cliente_nome
+            r.codice_snapshot,r.descrizione_snapshot,r.listino_unitario,r.sconti_sequenza,c.ragione_sociale AS cliente_nome${confrontoOriginale}
             FROM agenzia.ordini o JOIN agenzia.righe_ordine r ON r.ordine_id=o.id
             JOIN agenzia.articoli a ON a.agenzia_id=o.agenzia_id AND a.mandante_id=o.mandante_id AND a.id=$3
             JOIN agenzia.articoli h ON h.agenzia_id=o.agenzia_id AND h.mandante_id=o.mandante_id
@@ -200,7 +208,8 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
               AND ($8::date IS NULL OR (o.data_ordine BETWEEN $8::date AND $9::date
                 AND ${statoVendita}))
               AND (($7='articolo' AND h.id=a.id) OR ($7='famiglia' AND nullif(btrim(a.famiglia),'') IS NOT NULL AND h.famiglia=a.famiglia AND h.id<>a.id))
-            ORDER BY o.data_ordine DESC,o.id,r.posizione LIMIT $4 OFFSET $5`,[mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null])
+            ORDER BY ${riga?'(r.id=$10::uuid) DESC,':''}${sequenza} LIMIT $4 OFFSET $5`,
+            [mandante,cliente,articolo,+limit+1,+offset,ambito,confronto,vendite?dal:null,vendite?al:null,...(riga?[riga]:[])])
           return json({dati:result.rows.slice(0,+limit),altre:result.rows.length>+limit,...(vendite?{dal,al}:{})})
         }
         if(authenticate&&url.pathname==='/api/movimenti-articolo')return movimentiArticolo(db,user.agenzia_id,mandante,url.searchParams,+offset,+limit)
@@ -389,7 +398,7 @@ export function createApi<C>(withSession: WithIdentity<C> | WithSession, authent
           const esatto=url.searchParams.has('ordina')?'':`(lower(${alias}.numero)=lower($2)) DESC,`
           const stmt=`SELECT ${alias}.id,${alias}.numero,${alias}.imponibile,${alias}.valuta,${alias}.${data}::text AS ${data},
             ${ordini?'o.stato,o.cliente_mandante_id,c.codice_cliente,b.numero AS bozza_numero,b.revisione AS bozza_rev':`f.natura,f.verificato,f.cliente_mandante_id,c.codice_cliente,
-             (SELECT jsonb_agg(jsonb_build_object('id',o.id,'numero',o.numero,'valuta',o.valuta) ORDER BY o.data_ordine DESC,o.id)
+             (SELECT jsonb_agg(jsonb_build_object('id',o.id,'numero',o.numero,'valuta',o.valuta,'data_ordine',o.data_ordine) ORDER BY o.data_ordine DESC,o.id)
               FROM agenzia.fatture_ordini fo JOIN agenzia.ordini o ON o.id=fo.ordine_id
               WHERE fo.fattura_id=f.id AND o.mandante_id=f.mandante_id AND o.cliente_mandante_id=f.cliente_mandante_id) AS collegati`},c.ragione_sociale
             FROM agenzia.${ordini?'ordini o':'documenti_fatturazione f'}

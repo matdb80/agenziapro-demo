@@ -10,7 +10,7 @@ import {type BozzaSalvata} from './lib/bozze'
 import {Fragment,useEffect,useRef,useState} from 'react'
 import {ChevronDown,ChevronUp,Search,History,Download} from 'lucide-react'
 import {dateIt} from './lib/order-entry'
-type Doc={collegati?:{id:string;numero:string;valuta:string}[]|null;cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
+type Doc={collegati?:{id:string;numero:string;valuta:string;data_ordine:string}[]|null;cliente_mandante_id:string;codice_cliente:string;bozza_numero?:number;bozza_rev?:number;id:string;numero:string;ragione_sociale:string|null;data_ordine?:string;data_documento?:string;stato?:string;natura?:string;imponibile:string;valuta:string}
 type Props={bloccaNavigazione:(locked:boolean)=>void;mandante:{id:string;nome:string;ordini:boolean;fatture:boolean;bozze:boolean;sconto_manuale:boolean;clienti:boolean;articoli:boolean};request:<T>(path:string,init?:RequestInit)=>Promise<T>}
 const prezzo=(s:string,min:number)=>Number(s).toLocaleString('it-IT',{minimumFractionDigits:min,maximumFractionDigits:min===2?2:6})
 const errore=(e:unknown)=>e instanceof Error?e.message:'Consultazione non disponibile'
@@ -61,7 +61,9 @@ function Righe({id,numero,request,valuta,riordina,mandante,doc}:{mandante:Props[
    <DialogTitle>Storico vendite · {doc.ragione_sociale||doc.codice_cliente||'Cliente'} · ultimi 24 mesi</DialogTitle>
    <DialogDescription>{mandante.nome} · Ordine originale {numero}</DialogDescription>
    <div className="ap-sales-context"><div><small>Articolo</small><strong>{vendite.codice_snapshot} · {vendite.descrizione_snapshot}</strong></div></div>
-   <CustomerArticleSales request={request} q={'?mandante='+mandante.id} cliente={doc.cliente_mandante_id} articolo={vendite.articolo_id}/>
+   <CustomerArticleSales key={vendite.id} request={request} q={'?mandante='+mandante.id} cliente={doc.cliente_mandante_id} articolo={vendite.articolo_id}
+     originale={{...vendite,valuta}} documento={'N. '+numero+' · Originale'}
+     dataOrdine={doc.data_ordine??doc.collegati?.find(o=>o.id===id)?.data_ordine??''}/>
    <div className="ap-actions"><button type="button" className="ap-secondary" onClick={()=>storico(undefined)}>Torna alle righe <kbd>Esc</kbd></button></div>
   </DialogContent>
  </Dialog>}

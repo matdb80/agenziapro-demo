@@ -14,7 +14,7 @@ export const rilasci: Rilascio[] = [
     titolo: 'Ordine corrente in prima riga nello storico vendite',
     note: [
       'Dalla riga dell’articolo apri Storico vendite. La prima riga evidenziata mostra l’ordine che stai visualizzando, con la data, la quantità, il listino, la condizione applicata, il netto unitario e l’importo. Sotto trovi le vendite registrate.',
-      'La variazione dell’ordine corrente confronta il netto con l’ultima vendita al cliente negli ultimi 24 mesi, anche se cambi pagina. Ogni vendita resta confrontata con la precedente. Il trattino indica che il confronto non è disponibile.',
+      'Per una bozza, il confronto usa l’ultima vendita al cliente negli ultimi 24 mesi, anche se cambi pagina. Da Ordini e fatture, apri Righe per vedere l’originale in prima posizione, una sola volta. Ogni vendita mantiene il confronto con la precedente. Il trattino indica che il confronto non è disponibile.',
     ],
   },
   {

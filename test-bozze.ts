@@ -717,6 +717,31 @@ try{
  const documenti24=await db.query<{numero:string;id:string}>(
    "SELECT numero,id FROM agenzia.ordini WHERE mandante_id=$1 AND numero IN ('OGGI','ALTRO','BOZZA','VECCHIO','LIMITE')",[ma])
  const ord24=Object.fromEntries(documenti24.rows.map(o=>[o.numero,o.id]))
+ {
+  const righe24=await db.query<{id:string;numero:string}>(`
+   SELECT r.id,o.numero FROM agenzia.righe_ordine r JOIN agenzia.ordini o ON o.id=r.ordine_id
+   WHERE o.mandante_id=$1 AND o.numero IN ('LIMITE','OGGI','ALTRO','VECCHIO')`,[ma])
+  const chiavi=Object.fromEntries(righe24.rows.map(r=>[r.numero,r.id]))
+  type StoricoOriginale={altre:boolean;dati:{numero:string;riga_id:string;precedente:{numero:string;netto_unitario:string}|null}[]}
+  const originale=(riga:string,opzioni='')=>call(vendite+'&riga='+riga+opzioni)
+  await check('riga di archivio non valida',originale('errata'),400)
+  await check('riga di archivio solo in storico cliente a 24 mesi',call(hist+'&riga='+chiavi.OGGI),400)
+  const recente=await check<StoricoOriginale>('originale recente con vendita precedente',originale(chiavi.OGGI),200)
+  assert.deepEqual(recente.dati.map(r=>r.numero),['OGGI','LIMITE'])
+  assert.equal(recente.dati[0].precedente?.numero,'LIMITE')
+  assert.equal(Number(recente.dati[0].precedente?.netto_unitario),6)
+  const aperta=await check<StoricoOriginale>('originale meno recente in prima posizione',originale(chiavi.LIMITE,'&limit=1'),200)
+  assert.equal(aperta.dati[0].riga_id,chiavi.LIMITE)
+  assert.equal(aperta.dati[0].precedente,null)
+  assert.ok(aperta.altre)
+  const seguito=await check<StoricoOriginale>('nessun duplicato, confronto cronologico invariato tra pagine',originale(chiavi.LIMITE,'&offset=1&limit=1'),200)
+  assert.deepEqual(seguito.dati.map(r=>r.numero),['OGGI'])
+  assert.equal(seguito.dati[0].precedente?.numero,'LIMITE')
+  for(const n of ['ALTRO','VECCHIO']){
+   const altre=await check<StoricoOriginale>('la selezione rispetta cliente e periodo '+n,originale(chiavi[n]),200)
+   assert.deepEqual(altre.dati.map(r=>r.numero),['OGGI','LIMITE'])
+  }
+ }
  const uniche=(ordine:string,cliente=id(41))=>'/api/vendite-uniche?mandante='+ma+'&cliente='+cliente+'&ordine='+ordine
  type Uniche={articoli:string[]}
  await check('vendite uniche riservate',call(uniche(ord24.OGGI),'GET',''),401)
@@ -757,8 +782,9 @@ try{
  assert.equal(scontoRigaStorica({sconti_sequenza:[],listino_unitario:0,netto_unitario:0}),'—')
  ok('sconti originali e differenza sul listino distinta')
  const ordineBase='/api/ordini?mandante='+ma+'&q='
- const fatture=await check<{dati:{collegati:{id:string}[]}[]}>('fatture con ordine consultabile',call('/api/fatture?mandante='+ma+'&q=&ordina=numero&verso=asc'),200)
+ const fatture=await check<{dati:{collegati:{id:string;data_ordine:string}[]}[]}>('fatture con ordine consultabile',call('/api/fatture?mandante='+ma+'&q=&ordina=numero&verso=asc'),200)
  assert.equal(fatture.dati[0].collegati[0].id,id(51))
+ assert.match(fatture.dati[0].collegati[0].data_ordine,/^\d{4}-\d{2}-\d{2}$/)
  for(const ordina of ['data','cliente','imponibile','stato','numero']){
   const lista=await check<{dati:{data_ordine:string;imponibile:string}[]}>('ordinamento '+ordina,call(ordineBase+'&ordina='+ordina+'&verso=asc'),200)
   if(ordina==='data')assert.ok(lista.dati.every((d,i)=>!i||d.data_ordine>=lista.dati[i-1].data_ordine))

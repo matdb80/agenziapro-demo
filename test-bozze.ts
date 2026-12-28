@@ -1,4 +1,4 @@
-import {daArchivio,type RigaStorica,variazione,scontoRigaStorica} from './src/lib/storico'
+import {daArchivio,type RigaStorica,variazione,variazioneVendita,scontoRigaStorica} from './src/lib/storico'
 import {MAX_RIGHE_BOZZA} from './src/lib/bozze'
 import {nuovaDitta,type SchedaDitta,type Mandante} from './src/lib/mandanti'
 import {valuta,applicata,prezzo,verificaFasce} from './src/lib/fasce'
@@ -574,6 +574,19 @@ try{
  for(const x of [{um:'kg'},{valuta:'GBP'},{netto_unitario:'0'}])
    assert.equal(variazione({um:'pz',netto:75},{...originali[0],valuta:'EUR',...x}),'—')
  ok('riordino con data di oggi, controlli integrità e variazioni omogenee')
+ {
+   const recente={valuta:'EUR',um:'EA',netto_unitario:'82.9755'}
+   const iniziale={valuta:'EUR',um:'EA',netto_unitario:'70.39305'}
+   const storico=[recente,iniziale]
+   assert.deepEqual(storico.map((r,i)=>variazioneVendita(r,storico[i+1])),['+17,87%','—'])
+   assert.equal(variazione({um:'EA',netto:82.976},iniziale),'+17,88%')
+   assert.equal(variazioneVendita(iniziale,recente),'-15,16%')
+   assert.equal(variazioneVendita(recente,recente),'0,00%')
+   for(const x of [{um:'kg'},{valuta:'USD'},{netto_unitario:'0'},{netto_unitario:'NaN'}])
+     assert.equal(variazioneVendita(recente,{...iniziale,...x}),'—')
+   assert.equal(variazioneVendita({...recente,netto_unitario:''},iniziale),'—')
+   ok('storico vendite: variazione sul netto precedente senza arrotondare i prezzi e senza usare la bozza')
+ }
  const estesa=(n:number)=>({...copia,data_ordine:'2026-12-17',anno_listino:2026,righe:Array.from({length:n},()=>copia.righe[0])})
  await check('501 righe rifiutate senza tagli',calc(estesa(MAX_RIGHE_BOZZA+1)),400)
  const max=await check<CalcoloBozza>('500 righe ammesse',calc(estesa(500)),200)

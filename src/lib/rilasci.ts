@@ -10,7 +10,15 @@ export type Rilascio = {
 // le revisioni effettivamente pubblicate sul collaudo connesso, in ordine inverso.
 export const rilasci: Rilascio[] = [
   {
-    numero: 35, data: '2026-12-27', codice: '',
+    numero: 36, data: '2026-12-28', codice: '',
+    titolo: 'Variazione del prezzo rispetto alla vendita precedente',
+    note: [
+      'Dalla riga dell’ordine apri Storico vendite. In alto, «Prezzo netto dell’ordine corrente» indica il prezzo unitario dell’articolo dopo gli sconti.',
+      'Negli ultimi 24 mesi, ogni riga mostra la variazione del netto unitario rispetto alla vendita precedente dello stesso articolo al cliente. Il confronto usa i prezzi originali, a parità di valuta e unità di misura. Un trattino indica che il confronto non è disponibile.',
+    ],
+  },
+  {
+    numero: 35, data: '2026-12-27', codice: '2346db5',
     titolo: 'Arrotondamenti nei PDF delle statistiche clienti',
     note: [
       'In Statistiche clienti, PDF cliente ora confronta i mesi con i totali del periodo a quattro decimali. Le differenze dovute alla sola stampa in centesimi non bloccano più il download.',

@@ -43,15 +43,23 @@ export function scontiStorici(voci:(string|number)[]){
   return voci.map(v=>Number(v).toLocaleString('it-IT',{maximumFractionDigits:6})+'%').join(' + ')||'—'
 }
 
-// Solo per visualizzazione. Nessuna variazione percentuale fra unità o valute diverse.
-export function variazione(attuale:{netto:number;um:string}|undefined,
-  storico:{valuta:string;um:string;netto_unitario:string}) {
-  const prima=Number(storico.netto_unitario)
-  if (!attuale || storico.valuta!=='EUR' || attuale.um!==storico.um || !storico.um ||
-    !Number.isFinite(prima) || prima<=0 || !Number.isFinite(attuale.netto)) return '—'
-  return ((attuale.netto-prima)/prima).toLocaleString('it-IT',{
+type PrezzoStorico={valuta:string;um:string;netto_unitario:string|number}
+
+// Confronta i netti originali. Arrotonda solo la percentuale visualizzata.
+export function variazioneVendita(vendita:PrezzoStorico,precedente?:PrezzoStorico) {
+  if (!precedente || !vendita.valuta || vendita.valuta!==precedente.valuta ||
+    !vendita.um || vendita.um!==precedente.um || !String(vendita.netto_unitario??'').trim()) return '—'
+  const prima=Number(precedente.netto_unitario), dopo=Number(vendita.netto_unitario)
+  if (!Number.isFinite(prima) || prima<=0 || !Number.isFinite(dopo) || dopo<0) return '—'
+  return ((dopo-prima)/prima).toLocaleString('it-IT',{
     style:'percent',signDisplay:'exceptZero',minimumFractionDigits:2,maximumFractionDigits:2
   })
+}
+
+// La consultazione estesa confronta ancora la bozza in euro con lo storico.
+export function variazione(attuale:{netto:number;um:string}|undefined,storico:PrezzoStorico) {
+  if (!attuale) return '—'
+  return variazioneVendita({valuta:'EUR',um:attuale.um,netto_unitario:attuale.netto},storico)
 }
 
 // Se l'archivio conserva solo listino e netto, evidenzia la differenza.

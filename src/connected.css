@@ -212,6 +212,8 @@
 .ap-sales-period{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;font-size:13px;color:#425b70}
 .ap-sales-period strong,.ap-sales strong{color:var(--agenda-blue)}
 .ap-sales th{position:sticky;top:0}
+.ap-sales [data-tooltip]{cursor:help}
+.ap-sales-change{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ap-sales td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:108px}
 .ap-sales td:first-child small{margin-top:3px}
 .ap-dialog .ap-sales-scroll{min-height:110px;max-height:min(42vh,410px);border:1px solid #dce6ec;border-radius:8px}

@@ -10,7 +10,15 @@ export type Rilascio = {
 // le revisioni effettivamente pubblicate sul collaudo connesso, in ordine inverso.
 export const rilasci: Rilascio[] = [
   {
-    numero: 36, data: '2026-12-28', codice: '',
+    numero: 37, data: '2026-12-28', codice: '',
+    titolo: 'Frecce per gli aumenti e i cali di prezzo',
+    note: [
+      'Dalla riga dell’ordine apri Storico vendite. Nella colonna Variazione, la freccia verde verso l’alto indica un aumento del prezzo netto e quella rossa verso il basso una diminuzione. Lo 0,00% e il trattino restano senza freccia.',
+      'Passa il puntatore sulla percentuale o sull’intestazione per vedere a quale ordine si riferisce il confronto.',
+    ],
+  },
+  {
+    numero: 36, data: '2026-12-28', codice: 'a6445b9',
     titolo: 'Variazione del prezzo rispetto alla vendita precedente',
     note: [
       'Dalla riga dell’ordine apri Storico vendite. In alto, «Prezzo netto dell’ordine corrente» indica il prezzo unitario dell’articolo dopo gli sconti.',

@@ -1,5 +1,6 @@
 import {useRead} from '../hooks/useRead'
 import {useState} from 'react'
+import {ArrowDown,ArrowUp} from 'lucide-react'
 import {variazione,variazioneVendita,scontoRigaStorica} from '../lib/storico'
 import {dateIt} from '../lib/order-entry'
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
@@ -14,6 +15,16 @@ type SalesPage={dati:(Hist & {stato:string})[];altre:boolean;dal:string;al:strin
 type SalesProps={request:Request;q:string;cliente:string;articolo:string;attuale?:{netto:number;um:string}}
 const formatPrice=(value:string|number)=>Number(value).toLocaleString('it-IT',{minimumFractionDigits:3,maximumFractionDigits:6})
 const venditePerPagina=50
+const suggerimentoVariazione="variazione rispetto all'ordine precedente per questo cliente"
+
+function VariazioneVendita({valore}:{valore:string}){
+ // Segui il segno visualizzato, così anche le variazioni arrotondate a 0,00% restano neutre.
+ return <span className="ap-sales-change">
+  {valore.startsWith('+')&&<ArrowUp aria-hidden="true" size={16} strokeWidth={2.75} color="var(--agenda-green)"/>}
+  {valore.startsWith('-')&&<ArrowDown aria-hidden="true" size={16} strokeWidth={2.75} color="var(--agenda-red)"/>}
+  {valore}
+ </span>
+}
 
 export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesProps){
  const [offset,setOffset]=useState(0)
@@ -32,7 +43,7 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesP
   {!data.dati.length?<p role="status">Nessun ordine di questo articolo per il cliente nel periodo selezionato.</p>:
    <div className="ap-scroll ap-sales-scroll">
     <table className="ap-table ap-sales" aria-label="Ordini del cliente per questo articolo negli ultimi 24 mesi">
-     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th><th title="Rispetto alla vendita precedente">Variazione</th></tr></thead>
+     <thead><tr><th>Data ordine</th><th>Qtà ordinata</th><th>Prezzo listino</th><th>Sconti</th><th>Netto unit.</th><th>Importo</th><th tabIndex={0} data-tooltip={suggerimentoVariazione}>Variazione</th></tr></thead>
      <tbody>{visibili.map((h,i)=><tr key={offset+i}>
       <td><strong>{dateIt(h.data_ordine)}</strong><small className="ap-muted block">N. {h.numero}{h.stato==='storico_non_classificato'?' · Archivio':''}</small></td>
       <td data-label="Qtà ordinata">{Number(h.quantita).toLocaleString('it-IT',{maximumFractionDigits:6})} {h.um}</td>
@@ -40,7 +51,9 @@ export function CustomerArticleSales({request,q,cliente,articolo,attuale}:SalesP
       <td data-label="Sconti">{scontoRigaStorica(h)}</td>
       <td data-label="Netto unitario" className="ap-num"><strong>{formatPrice(h.netto_unitario)} {h.valuta}</strong></td>
       <td data-label="Importo" className="ap-num">{decimal(h.importo)} {h.valuta}</td>
-      <td data-label="Variazione" className="ap-num">{variazioneVendita(h,data.dati[i+1])}</td>
+      <td data-label="Variazione" className="ap-num" data-tooltip={suggerimentoVariazione}>
+       <VariazioneVendita valore={variazioneVendita(h,data.dati[i+1])}/>
+      </td>
      </tr>)}</tbody>
     </table>
    </div>}
